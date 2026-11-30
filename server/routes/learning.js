@@ -12,6 +12,8 @@ import { requireOwned } from "../scope.js";
 import { can } from "../rbac.js";
 import { currentDesignId, designFor } from "./certificate-design.js";
 import { alertAttemptsUsed, escalateOverdueTraining } from "../training-followup.js";
+import { MEDIA_BODY, mediaFor, playUrl, siteBase } from "./training-media.js";
+import { COURSE_TEMPLATES } from "../course-templates.js";
 
 const LESSON_KINDS = ["text", "link", "video"];
 const longDate = (d) =>
@@ -115,7 +117,10 @@ export function cleanContent(b) {
         body:
           kind === "text"
             ? string(l?.body, `Lesson ${i + 1} text`, 20000)
-            : url(l?.body, `Lesson ${i + 1} link`),
+            : // An uploaded video ("media:<id>", checked against the company when saved).
+              kind === "video" && MEDIA_BODY.test(String(l?.body ?? "").trim())
+              ? String(l.body).trim()
+              : url(l?.body, `Lesson ${i + 1} link`),
       };
     }),
     questions: questions.map((q, i) => {
@@ -193,7 +198,7 @@ export function registerLearning(router, app) {
   }
 
   // ---- learner ------------------------------------------------------------------------------
-  router.get("/api/learning/:id", async ({ user, params, send }) => {
+  router.get("/api/learning/:id", async ({ user, params, req, send }) => {
     const r = await myRecord(user, params.id);
     if (r.kind !== "course")
       throw new HttpError(409, "This is a tracked training, not a course.");
@@ -204,10 +209,18 @@ export function registerLearning(router, app) {
           .all(r.id)
       ).map((x) => x.lesson_id),
     );
-    const lessons = (await lessonsOf(r.training_id)).map((l) => ({
-      ...l,
-      done: done.has(l.id),
-    }));
+    const raw = await lessonsOf(r.training_id);
+    // An uploaded video becomes a play link made for this person.
+    const media = await mediaFor(db, user.company_id, raw.map((l) => l.body));
+    const base = siteBase(req);
+    const lessons = raw.map((l) => {
+      const m = media.get(Number(MEDIA_BODY.exec(l.body)?.[1]));
+      return {
+        ...l,
+        ...(MEDIA_BODY.test(l.body) ? { body: m ? playUrl(base, m, user.id, clock()) : "", uploaded: true } : {}),
+        done: done.has(l.id),
+      };
+    });
     const questions = (await questionsOf(r.training_id)).map((q) => ({
       id: q.id,
       question: q.question,
@@ -467,14 +480,75 @@ export function registerLearning(router, app) {
   );
 
   // ---- HR: build and manage courses -----------------------------------------------------------
+  // Ready-made courses (course-templates.js): created with their lessons and quiz in one step,
+  // the video lesson filled with the video HR has just uploaded.
+  router.get("/api/admin/learning-templates", { perm: "performance.manage" }, async ({ send }) =>
+    send(
+      200,
+      Object.values(COURSE_TEMPLATES).map((t) => ({
+        key: t.key,
+        title: t.title,
+        description: t.description,
+        lessons: t.lessons.length,
+        questions: t.questions.length,
+        video: t.lessons.some((l) => l.video),
+      })),
+    ),
+  );
+  router.post(
+    "/api/admin/learning-templates/:key",
+    { perm: "performance.manage" },
+    async ({ user, companyId, params, body, send, audit }) => {
+      const t = COURSE_TEMPLATES[params.key];
+      if (!t) throw new HttpError(404, "Ready-made course not found.");
+      const b = await body();
+      const mediaId = b.media_id == null || b.media_id === "" ? null : integer(Number(b.media_id));
+      const c = cleanContent({
+        lessons: t.lessons
+          .filter((l) => !l.video || mediaId)
+          .map((l) => (l.video ? { title: l.title, kind: "video", body: `media:${mediaId}` } : l)),
+        questions: t.questions,
+      });
+      await checkMedia(companyId, c.lessons);
+      const id = await transaction(async () => {
+        const id = Number(
+          (
+            await db
+              .prepare(
+                "INSERT INTO trainings(company_id,title,hours,mandatory,created_by,created_at,kind,description,category,pass_mark,max_attempts,valid_months,due_days) VALUES(?,?,?,?,?,?,'course',?,?,?,?,?,?)",
+              )
+              .run(companyId, t.title, t.hours, t.mandatory ? 1 : 0, user.id, nowIso(), t.description, t.category, t.pass_mark, t.max_attempts, t.valid_months, t.due_days)
+          ).lastInsertRowid,
+        );
+        for (const [i, l] of c.lessons.entries())
+          await db
+            .prepare("INSERT INTO training_lessons(training_id,position,title,kind,body) VALUES(?,?,?,?,?)")
+            .run(id, i + 1, l.title, l.kind, l.body);
+        for (const [i, q] of c.questions.entries())
+          await db
+            .prepare(
+              "INSERT INTO training_questions(training_id,position,question,options,correct,explanation) VALUES(?,?,?,?,?,?)",
+            )
+            .run(id, i + 1, q.question, JSON.stringify(q.options), q.correct, q.explanation);
+        await audit("course_from_template", { id, template: t.key, video: mediaId });
+        return id;
+      });
+      return send(201, { id, title: t.title, lessons: c.lessons.length, questions: c.questions.length });
+    },
+  );
   router.get(
     "/api/admin/learning/:id",
     { perm: "performance.manage" },
     async ({ params, companyId, send }) => {
       const t = await owned("trainings", params.id, companyId, "course");
+      const lessons = await lessonsOf(t.id);
+      const media = await mediaFor(db, companyId, lessons.map((l) => l.body));
       return send(200, {
         ...t,
-        lessons: await lessonsOf(t.id),
+        lessons: lessons.map((l) => {
+          const m = media.get(Number(MEDIA_BODY.exec(l.body)?.[1]));
+          return m ? { ...l, media_name: m.name } : l;
+        }),
         questions: (await questionsOf(t.id)).map((q) => ({
           ...q,
           options: JSON.parse(q.options),
@@ -483,6 +557,15 @@ export function registerLearning(router, app) {
       });
     },
   );
+  // Every uploaded video a course names must be this company's and fully uploaded.
+  const checkMedia = async (companyId, lessons) => {
+    const media = await mediaFor(db, companyId, lessons.map((l) => l.body));
+    for (const [i, l] of lessons.entries()) {
+      const id = MEDIA_BODY.exec(l.body)?.[1];
+      if (id && !media.has(Number(id)))
+        throw new HttpError(400, `Lesson ${i + 1}: the uploaded video was not found. Upload it again.`);
+    }
+  };
   const contentLocked = async (tid) =>
     (
       await db
@@ -504,6 +587,7 @@ export function registerLearning(router, app) {
           "People have already started this course, so its content is locked. Create a new course instead.",
         );
       const c = cleanContent(await body(300_000));
+      await checkMedia(companyId, c.lessons);
       await transaction(async () => {
         await db
           .prepare("DELETE FROM training_lessons WHERE training_id=?")

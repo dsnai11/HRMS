@@ -481,17 +481,20 @@ export const GUIDE = [
     area: "Performance & learning",
     title: "Create courses and training sessions",
     who: "HR (performance.manage)",
-    keywords: "course training lms learning quiz certificate session classroom induction assign category catalogue",
+    keywords: "course training lms learning quiz certificate session classroom induction assign category catalogue video upload mp4 aml kyc ready-made template",
     steps: [
       "LMS → My Courses → Manage courses → New course: give it a title and a category such as Compliance or Product.",
-      "Click Edit to add lessons (text, a link or a video link) and an optional quiz with a pass mark.",
+      "Ready-made course: Manage courses → Ready-made course → AML & KYC Awareness → choose the training video (MP4) → Save. It comes with 7 lessons, a 15-question quiz (70% to pass, 3 attempts), mandatory, 15 days to finish and a certificate valid for 12 months.",
+      "Click Edit to add lessons (text, a link, a video link, or Upload a video to put an MP4 inside the course) and an optional quiz with a pass mark.",
       "Click Settings to set the pass mark and attempts, how long the certificate is valid, and whether the course shows in the catalogue for anyone to join.",
       "Assign it with Departments (see “Assign training by department”), to one person with Assign, or tick “assign to every new joiner”.",
       "Training sessions: schedule a classroom or online session, invite people and mark attendance.",
     ],
     tips: [
       "Course content locks once anyone starts it. You can reset a person's attempts.",
-      "Videos are links (YouTube, Google Drive and so on); nothing is uploaded to the HRMS.",
+      "Uploaded videos play inside the course, on the portal and in the phone app. People cannot skip ahead the first time, and Mark as watched unlocks at the end.",
+      "Keep uploaded videos small: export at 720p (about 25 MB for 3 minutes). The limit is 150 MB.",
+      "The certificate shows the quiz score in large print.",
     ],
   },
   {

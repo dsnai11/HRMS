@@ -199,7 +199,9 @@ const CV_RULE = '<svg class="cert-rule" viewBox="0 0 400 14" aria-hidden="true">
 
 function certificateHtml(c) {
   const style = CV_ART[c.style] ? c.style : "heritage";
-  const facts = [`Completed on ${c.completed}`, c.hours > 0 ? `${c.hours} ${c.hours === 1 ? "hour" : "hours"}` : "", c.score != null ? `Score ${c.score}%` : ""].filter(Boolean).join("  ·  ");
+  const facts = [`Completed on ${c.completed}`, c.hours > 0 ? `${c.hours} ${c.hours === 1 ? "hour" : "hours"}` : ""].filter(Boolean).join("  ·  ");
+  // The quiz score stands on its own line, so it reads at a glance.
+  const score = c.score != null ? `<p class="cert-score"><span>with a score of</span> <strong>${esc(String(Math.round(Number(c.score))))}%</strong></p>` : "";
   const parts = /^(certificate)\s+(of\s+.+)$/i.exec(String(c.title).trim());
   const title = parts ? `<span class="cert-title-main">${esc(parts[1])}</span><span class="cert-title-sub">${esc(parts[2])}</span>` : `<span class="cert-title-main">${esc(c.title)}</span>`;
   const person = String(c.person);
@@ -214,6 +216,7 @@ function certificateHtml(c) {
       ${CV_RULE}
       <p class="cert-lead">${esc(c.message)}</p>
       <p class="cert-course${String(c.course).length > 46 ? " cert-course-s" : ""}">${esc(c.course)}</p>
+      ${score}
       <p class="cert-facts">${esc(facts)}${c.validity ? `<br>${esc(c.validity)}` : ""}</p>
       <footer class="cert-foot">
         <div class="cert-ref"><strong>Certificate no.</strong>${esc(c.number)}${c.link ? `<small>Verify at ${esc(c.link)}</small>` : ""}</div>
