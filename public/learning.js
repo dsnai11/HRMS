@@ -156,7 +156,7 @@ async function learningHtml(tab) {
     }</div>`;
   }
   const rows = await api("/admin/trainings");
-  return `<div class="card"><div class="card-head"><div><h2>Courses and training</h2><p class="muted">A course has lessons and an optional quiz; people finish it themselves and get a certificate. Tracked training is confirmed by a manager or HR.</p></div><div class="actions"><button class="secondary" id="new-training">Assign tracked training</button><button id="new-course">New course</button></div></div>${
+  return `<div class="card"><div class="card-head"><div><h2>Courses and training</h2><p class="muted">A course has lessons and an optional quiz; people finish it themselves and get a certificate. Tracked training is confirmed by a manager or HR.</p></div><div class="actions"><button class="secondary" id="new-training">Assign tracked training</button><button class="secondary" id="template-course">Ready-made course</button><button id="new-course">New course</button></div></div>${
     rows.length
       ? `<div class="table-wrap"><table><thead><tr><th>Title</th><th>Type</th><th>Due</th><th>Completed</th><th></th></tr></thead><tbody>${rows.map((t) => `<tr><td>${esc(t.title)}${t.mandatory ? ' <span class="pill">Mandatory</span>' : ""}${t.open_enrol ? ' <span class="pill neutral">In catalogue</span>' : ""}${t.active ? "" : ' <span class="pill neutral">Off</span>'}${t.category ? `<small>${esc(t.category)}</small>` : ""}</td><td>${t.kind === "course" ? "Course" : "Tracked"}</td><td>${t.due_date ? fmtDate(t.due_date) : "—"}</td><td>${t.completed} of ${t.assigned}</td><td><button class="secondary" data-train="${t.id}" data-name="${esc(t.title)}" data-kind="${t.kind}">Records</button> <button class="ghost" data-audience="${t.id}" data-name="${esc(t.title)}">Departments</button>${t.kind === "course" ? ` <button class="ghost" data-edit-course="${t.id}">Edit</button> <button class="ghost" data-assign-course="${t.id}">Assign</button> <button class="ghost" data-course-settings="${t.id}">Settings</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
       : empty(
@@ -173,11 +173,21 @@ async function courseDialog(recordId) {
   const lessonHtml = c.lessons
     .map(
       (l, i) =>
-        `<div class="card lesson"><h3>${i + 1}. ${esc(l.title)} ${l.done ? '<span class="pill">Read</span>' : ""}</h3>${
+        `<div class="card lesson"><h3>${i + 1}. ${esc(l.title)} ${l.done ? `<span class="pill">${l.uploaded ? "Watched" : "Read"}</span>` : ""}</h3>${
           l.kind === "text"
             ? `<p class="prewrap">${esc(l.body)}</p>`
-            : `<p><a class="button secondary" href="${esc(l.body)}" target="_blank" rel="noopener noreferrer">Open ${l.kind === "video" ? "video" : "link"}</a></p>`
-        }${l.done || c.status === "completed" ? "" : `<button class="secondary" data-lesson="${l.id}">Mark as read</button>`}</div>`,
+            : l.uploaded
+              ? l.body
+                ? `<video class="lesson-video" data-video="${l.id}" src="${esc(l.body)}" controls preload="metadata" playsinline controlslist="nodownload"></video>`
+                : '<p class="error-text">This video is missing. Ask HR to upload it again.</p>'
+              : `<p><a class="button secondary" href="${esc(l.body)}" target="_blank" rel="noopener noreferrer">Open ${l.kind === "video" ? "video" : "link"}</a></p>`
+        }${
+          l.done || c.status === "completed"
+            ? ""
+            : l.uploaded
+              ? `<button class="secondary" data-lesson="${l.id}" disabled>Mark as watched</button> <small class="muted" data-watch-note="${l.id}">Unlocks after you watch the video to the end.</small>`
+              : `<button class="secondary" data-lesson="${l.id}">Mark as read</button>`
+        }</div>`,
     )
     .join("");
   const quiz =
@@ -196,6 +206,30 @@ async function courseDialog(recordId) {
         : ""
     }${lessonHtml}${quiz}`,
   );
+  // An uploaded video must be watched (nearly) to the end before it can be marked as watched.
+  document.querySelectorAll("dialog video[data-video]").forEach((v) => {
+    const watched = c.lessons.find((l) => String(l.id) === v.dataset.video)?.done || c.status === "completed";
+    // Until the video has been watched once, it cannot be skipped ahead (going back is fine).
+    let seen = 0;
+    if (!watched) {
+      v.addEventListener("timeupdate", () => {
+        if (!v.seeking && v.currentTime <= seen + 2) seen = Math.max(seen, v.currentTime);
+      });
+      v.addEventListener("seeking", () => {
+        if (v.currentTime > seen + 2) v.currentTime = seen;
+      });
+    }
+    const unlock = () => {
+      const b = document.querySelector(`dialog [data-lesson="${v.dataset.video}"]`);
+      if (!b || !b.disabled) return;
+      b.disabled = false;
+      document.querySelector(`dialog [data-watch-note="${v.dataset.video}"]`)?.remove();
+    };
+    v.addEventListener("ended", unlock);
+    v.addEventListener("timeupdate", () => {
+      if (v.duration && v.currentTime / v.duration >= 0.95) unlock();
+    });
+  });
   document.querySelectorAll("dialog [data-lesson]").forEach(
     (b) =>
       (b.onclick = () =>
@@ -239,6 +273,55 @@ async function courseDialog(recordId) {
     };
 }
 
+// ---- HR: uploading a lesson video -------------------------------------------------------------
+// Sent in parts, so a big video never hits the request size limit; returns { id, body, name }.
+async function uploadLessonVideo(file, progress) {
+  if (!/^video\/(mp4|webm)$/.test(file.type)) throw new Error("Choose an MP4 (or WebM) video.");
+  const start = await api("/admin/learning/media", { name: file.name, mime: file.type, size: file.size });
+  for (let seq = 0; seq < start.parts; seq++) {
+    const part = file.slice(seq * start.part_size, (seq + 1) * start.part_size);
+    let tries = 0;
+    for (;;) {
+      try {
+        await api(`/admin/learning/media/${start.id}/parts/${seq}`, { data: await readAsBase64(part) });
+        break;
+      } catch (err) {
+        if (++tries >= 3) throw err; // a dropped connection is tried again twice
+      }
+    }
+    progress?.(Math.round(((seq + 1) / start.parts) * 100));
+  }
+  return api(`/admin/learning/media/${start.id}/finish`, {});
+}
+function wireVideoUploads(d) {
+  d.querySelectorAll("[data-video-pick]").forEach(
+    (b) => (b.onclick = () => d.querySelector(`[data-video-upload="${b.dataset.videoPick}"]`).click()),
+  );
+  d.querySelectorAll("[data-video-upload]").forEach((input) => {
+    input.onchange = async () => {
+      const n = input.dataset.videoUpload;
+      const status = d.querySelector(`[data-video-status="${n}"]`);
+      const file = input.files[0];
+      if (!file) return;
+      const save = d.querySelector('button[type="submit"], .dialog-actions button:not(.secondary)');
+      if (save) save.disabled = true;
+      try {
+        const r = await uploadLessonVideo(file, (p) => (status.textContent = `Uploading ${file.name}: ${p}%`));
+        d.querySelector(`[name="l_kind_${n}"]`).value = "video";
+        d.querySelector(`[name="l_body_${n}"]`).value = r.body;
+        const title = d.querySelector(`[name="l_title_${n}"]`);
+        if (!title.value) title.value = file.name.replace(/\.[^.]+$/, "");
+        status.textContent = `Uploaded video: ${r.name}. Save the course to keep it.`;
+      } catch (err) {
+        status.textContent = err.message;
+      } finally {
+        if (save) save.disabled = false;
+        input.value = "";
+      }
+    };
+  });
+}
+
 // ---- HR: course builder ----------------------------------------------------------------------
 let builderSeq = 0;
 const lessonRow = (l = {}) => {
@@ -252,7 +335,7 @@ const lessonRow = (l = {}) => {
     )
     .join(
       "",
-    )}</select></label><label class="full">Text, or the web address for a link or video<textarea name="l_body_${n}" rows="4" maxlength="20000">${esc(l.body || "")}</textarea></label><button type="button" class="ghost" data-remove-row>Remove lesson</button></div>`;
+    )}</select></label><label class="full">Text, or the web address for a link or video<textarea name="l_body_${n}" rows="4" maxlength="20000">${esc(l.body || "")}</textarea></label><div class="full actions"><button type="button" class="secondary" data-video-pick="${n}">Upload a video (MP4)</button><input type="file" accept="video/mp4,video/webm" data-video-upload="${n}" hidden><small class="muted" data-video-status="${n}">${l.media_name ? `Uploaded video: ${esc(l.media_name)}` : "Or upload the video file itself; people watch it inside the course."}</small></div><button type="button" class="ghost" data-remove-row>Remove lesson</button></div>`;
 };
 const questionRow = (q = {}) => {
   const n = ++builderSeq;
@@ -316,11 +399,13 @@ async function courseBuilder(id) {
   const add = (box, html) => {
     d.querySelector(box).insertAdjacentHTML("beforeend", html);
     wireRows();
+    wireVideoUploads(d);
   };
   d.querySelector("#add-lesson").onclick = () => add("#lessons", lessonRow());
   d.querySelector("#add-question").onclick = () =>
     add("#questions", questionRow());
   wireRows();
+  wireVideoUploads(d);
 }
 
 // Who a course goes to: departments, branches and designations. People who join or move
@@ -435,6 +520,26 @@ function learningWire(tab) {
       },
     ),
   );
+  on("#template-course", async () => {
+    const list = await api("/admin/learning-templates");
+    dialog(
+      "Add a ready-made course",
+      `<label class="full">Course<select name="key">${list.map((t) => `<option value="${esc(t.key)}">${esc(t.title)} (${t.lessons} lessons, ${t.questions}-question quiz)</option>`).join("")}</select></label><p class="full muted">${esc(list[0]?.description || "")}</p><label class="full">Training video (MP4)<input type="file" name="video" accept="video/mp4,video/webm"></label><p class="full muted" id="template-status">The video becomes the first lesson. You can change lessons and questions afterwards with Edit, until someone starts the course.</p>`,
+      async (b) => {
+        const d = document.querySelector("dialog");
+        const t = list.find((x) => x.key === b.key);
+        const file = d.querySelector('input[name="video"]').files[0];
+        if (t?.video && !file) throw new Error("Choose the training video to upload.");
+        const status = d.querySelector("#template-status");
+        const media = file ? await uploadLessonVideo(file, (p) => (status.textContent = `Uploading ${file.name}: ${p}%`)) : null;
+        status.textContent = "Creating the course…";
+        const r = await api(`/admin/learning-templates/${encodeURIComponent(b.key)}`, { media_id: media?.id });
+        notice(`${r.title} added with ${r.lessons} lessons and a ${r.questions}-question quiz. Choose Departments to assign it, or Assign for named people.`);
+        learnTab = "manage";
+        return r;
+      },
+    );
+  });
   on("#new-training", () =>
     dialog(
       "Assign tracked training",
