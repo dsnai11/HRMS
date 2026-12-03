@@ -179,12 +179,19 @@ async function aiCandidatePanel(id, reopen) {
     }
   });
   on("#send-test", async () => {
-    if (!confirm("Email this candidate the online screening test now?")) return;
+    if (!confirm("Send this candidate the online screening test now? (A new link; any earlier link still works until it expires.)")) return;
     try {
-      await api(`/admin/candidates/${id}/test`, {});
-      notice("Screening test sent.");
-      await reopen();
+      const r = await api(`/admin/candidates/${id}/test`, {});
+      const link = r.link.startsWith("http") ? r.link : `${location.origin}${r.link}`;
       render();
+      viewDialog(
+        "Screening test sent",
+        `<p class="muted">Emailed to the candidate. If email is not working, send this link yourself. It is shown only now and works for 3 days, for one sitting of the test.</p><label class="full">Test link<input id="test-link" readonly value="${esc(link)}"></label><div class="actions spaced"><button id="copy-test-link">Copy link</button><a class="button secondary" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(`Your screening test: ${link}`)}">Share on WhatsApp</a></div>`,
+      );
+      document.querySelector("dialog #copy-test-link").onclick = async () => {
+        await navigator.clipboard?.writeText(link).catch(() => {});
+        notice("Link copied.");
+      };
     } catch (e) {
       notice(e.message, true);
     }

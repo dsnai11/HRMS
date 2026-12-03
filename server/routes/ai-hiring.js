@@ -522,7 +522,9 @@ export function registerAiHiring(router, app) {
     const r = await sendTest(app, c, o, user);
     if (!r) throw new HttpError(409, "This job has no test questions yet. Add them, or let the AI write them, under Automation.");
     await audit("screening_test_sent", { id: c.id });
-    return send(200, { ok: true, expires: r.expires });
+    // The link is shown to HR once (it is stored only as a hash), to share by WhatsApp when email is down.
+    const base = (process.env.APP_URL || process.env.PUBLIC_URL || "").replace(/\/$/, "");
+    return send(200, { ok: true, expires: r.expires, link: `${base}/test.html?t=${r.token}` });
   });
   router.get("/api/admin/candidates/:id/ai", { perm: "recruitment.manage" }, async ({ companyId, params, send }) => {
     const c = await owned("candidates", params.id, companyId, "candidate");
