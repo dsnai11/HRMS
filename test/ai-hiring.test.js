@@ -322,6 +322,9 @@ test("Write with AI fills an advert; HR sends a test by hand", async (t) => {
   const id = await apply(jobId, "Asha Rao", "Tally GST");
   const s = await call(`/admin/candidates/${id}/test`, {}, admin);
   assert.equal(s.status, 200, JSON.stringify(s.data));
+  // HR gets the link too, and it opens the test.
+  const link = s.data.link.match(/test\.html\?t=([\w-]+)$/)[1];
+  assert.equal((await call(`/careers/test/${link}`)).data.status, "sent");
   assert.equal((await cand(id)).stage, "screening");
   const score = await call(`/admin/candidates/${id}/ai-score`, {}, admin);
   assert.equal(score.data.score, 90);
