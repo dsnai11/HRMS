@@ -59,7 +59,17 @@ export const DEFAULT_TEMPLATES = {
   screening_test: {
     label: "Online screening test",
     subject: "Next step for {{position}}: a short online test",
-    body: "Dear {{name}},\n\nThank you for applying for {{position}} at {{company}}. Your profile has been shortlisted for the next step: a short online screening test.\n\n{{details}}\n\nStart the test here when you are ready (please use a computer or phone with a steady connection and finish in one sitting):\n{{link}}\n\nAll the best.\n\n{{company}}",
+    body: "Dear {{name}},\n\nThank you for applying for {{position}} at {{company}}. Your profile has been shortlisted for the next step: a short online screening test.\n\n{{details}}\n\nOpen your private link here (please use a computer or phone with a steady connection and finish in one sitting):\n{{link}}\n\nAll the best.\n\n{{company}}",
+  },
+  test_booked: {
+    label: "Screening test booked",
+    subject: "Your online test for {{position}} is booked",
+    body: "Dear {{name}},\n\nYour online screening test for {{position}} at {{company}} is booked for {{details}}.\n\nOpen the same link at that time (it opens 5 minutes before and closes 15 minutes after the start time):\n{{link}}\n\nAll the best.\n\n{{company}}",
+  },
+  test_reminder: {
+    label: "Screening test reminder",
+    subject: "Reminder: your online test for {{position}} starts soon",
+    body: "Dear {{name}},\n\nA reminder that your online screening test for {{position}} at {{company}} starts at {{details}}.\n\nOpen this link at that time:\n{{link}}\n\nUse a laptop or phone with a camera, in a quiet room, with a steady connection.\n\n{{company}}",
   },
   offer_sent: {
     label: "Offer sent",

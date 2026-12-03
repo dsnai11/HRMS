@@ -1,0 +1,14 @@
+-- The candidate books a time for the screening test; the same link opens the test only then.
+ALTER TABLE job_openings ADD COLUMN IF NOT EXISTS test_booking INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE job_openings ADD COLUMN IF NOT EXISTS slot_days INTEGER NOT NULL DEFAULT 3;
+ALTER TABLE job_openings ADD COLUMN IF NOT EXISTS slot_from INTEGER NOT NULL DEFAULT 10;
+ALTER TABLE job_openings ADD COLUMN IF NOT EXISTS slot_to INTEGER NOT NULL DEFAULT 18;
+ALTER TABLE candidate_tests ADD COLUMN IF NOT EXISTS booking INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE candidate_tests ADD COLUMN IF NOT EXISTS slot_at TEXT;
+ALTER TABLE candidate_tests ADD COLUMN IF NOT EXISTS booked_at TEXT;
+ALTER TABLE candidate_tests ADD COLUMN IF NOT EXISTS reschedules INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE candidate_tests ADD COLUMN IF NOT EXISTS reminded_at TEXT;
+ALTER TABLE candidate_tests ADD COLUMN IF NOT EXISTS slot_days INTEGER;
+ALTER TABLE candidate_tests ADD COLUMN IF NOT EXISTS slot_from INTEGER;
+ALTER TABLE candidate_tests ADD COLUMN IF NOT EXISTS slot_to INTEGER;
+ALTER TABLE candidate_tests ADD COLUMN IF NOT EXISTS token_enc TEXT;

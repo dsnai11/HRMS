@@ -116,10 +116,61 @@ async function submit(t, form, auto) {
   }
 }
 
+// ---- booking a time: the link first asks for a time, then opens the test only at that time ----
+let waitTimer = null;
+function bookingScreen(t) {
+  clearTimeout(waitTimer);
+  if (t.slot_at && !t.changing) {
+    box.innerHTML = `${head(t)}<div class="card"><h2>Your test is booked</h2><p class="test-slot">${esc(t.slot_text)}</p><ul class="join-steps"><li>Open this same link at that time. It opens ${t.open_minutes} minutes before and closes ${t.grace_minutes} minutes after the start time.</li><li>${t.count} questions · ${t.minutes} minutes${t.proctored ? " · camera on (proctored)" : ""}.</li><li>We have emailed you the time and will remind you about an hour before.</li></ul><p class="muted" id="opens"></p>${t.can_change ? '<button type="button" class="secondary" id="change">Change the time</button>' : ""}</div>`;
+    const opens = box.querySelector("#opens");
+    const end = Date.now() + t.opens_in * 1000;
+    const tick = () => {
+      const s = Math.max(0, Math.round((end - Date.now()) / 1000));
+      if (s <= 0) return call("").then(render);
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      opens.textContent = `The test opens in ${h ? `${h} h ` : ""}${m} min${h ? "" : ` ${s % 60} s`}.`;
+      waitTimer = setTimeout(tick, 1000);
+    };
+    tick();
+    const change = box.querySelector("#change");
+    if (change) change.onclick = () => bookingScreen({ ...t, changing: true });
+    return;
+  }
+  const days = [...new Set(t.slots.map((s) => s.day))];
+  box.innerHTML = `${head(t)}<div class="card"><h2>${t.slot_at ? "Change the time of your test" : "Choose a time for your test"}</h2><p class="muted">${t.count} questions · ${t.minutes} minutes${t.proctored ? " · camera on (proctored)" : ""}. Pick a time when you can sit undisturbed with a steady connection.${t.book_by ? ` Book before ${esc(new Date(t.book_by).toLocaleString("en-IN", { day: "numeric", month: "long", hour: "numeric", minute: "2-digit" }))}.` : ""}</p>${
+    t.slots.length
+      ? `<form id="book" class="form-grid"><label>Day<select name="day">${days.map((d) => `<option>${esc(d)}</option>`).join("")}</select></label><label>Time (India time)<select name="slot"></select></label><p class="error-text full" id="test-error" role="alert"></p><div class="actions full"><button type="submit">Book this time</button>${t.slot_at ? '<button type="button" class="ghost" id="keep">Keep my booked time</button>' : ""}</div></form>`
+      : '<p class="error-text">No times are free just now. Please contact the recruiter.</p>'
+  }</div>`;
+  const form = box.querySelector("#book");
+  if (!form) return;
+  const fill = () =>
+    (form.slot.innerHTML = t.slots
+      .filter((s) => s.day === form.day.value)
+      .map((s) => `<option value="${esc(s.at)}">${esc(s.time)}</option>`)
+      .join(""));
+  form.day.onchange = fill;
+  fill();
+  const keep = box.querySelector("#keep");
+  if (keep) keep.onclick = () => bookingScreen({ ...t, changing: false });
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    e.submitter.disabled = true;
+    try {
+      render(await call("/book", { slot: form.slot.value }));
+    } catch (err) {
+      e.submitter.disabled = false;
+      form.querySelector("#test-error").textContent = err.message;
+    }
+  };
+}
+
 function render(t) {
   document.title = `${t.company} · Screening test`;
   if (t.status === "expired") return done(t, "This test link has expired. Please contact the recruiter if you still want to be considered.");
   if (["submitted", "marked"].includes(t.status)) return done(t, "You have already completed this test. Thank you.");
+  if (t.status === "sent" && t.booking && (!t.slot_at || t.opens_in > 0 || t.changing)) return bookingScreen(t);
   if (t.status === "sent" || (t.proctored && t.status === "started" && !stream)) {
     const again = t.status === "started";
     box.innerHTML = `${head(t)}<div class="card"><h2>${again ? "Turn your camera back on" : "Before you start"}</h2>${

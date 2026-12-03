@@ -52,6 +52,12 @@ function aiWriteButton(dialogEl, extra) {
     });
 }
 
+const hourLabel = (h) => (h === 0 || h === 24 ? "12 midnight" : h === 12 ? "12 noon" : h < 12 ? `${h} am` : `${h - 12} pm`);
+const sel2 = (name, v) =>
+  `<select name="${name}">${Array.from({ length: 25 }, (_, h) => h)
+    .filter((h) => (name === "slot_from" ? h < 24 : h > 0))
+    .map((h) => `<option value="${h}" ${h === v ? "selected" : ""}>${hourLabel(h)}</option>`)
+    .join("")}</select>`;
 // ---- per job: automation (HR, or the hiring manager / department head) ----
 let testSeq = 0;
 function testRow(q = { type: "mcq", options: ["", "", "", ""], correct: 0 }) {
@@ -84,6 +90,8 @@ async function automationDialog(openingId) {
     <label>Below the benchmark<select name="below_action"><option value="hold" ${a.below_action === "hold" ? "selected" : ""}>Keep for HR to look at</option><option value="reject" ${a.below_action === "reject" ? "selected" : ""}>Turn down (polite email)</option></select></label>
     <label class="check full"><input type="checkbox" name="test_enabled" ${a.test_enabled ? "checked" : ""}> Send an online screening test to those above the benchmark</label>
     <label class="check full"><input type="checkbox" name="test_proctored" ${a.test_proctored ? "checked" : ""}> Proctored: camera on for the whole test, a photo every 30 seconds, and tab switches, leaving full screen and copy/paste recorded. A pass with 3 or more warnings waits for HR before going to the manager.</label>
+    <label class="check full"><input type="checkbox" name="test_booking" ${a.test_booking ? "checked" : ""}> The candidate books a time first; the link opens the test only then (5 minutes before to 15 minutes after), with a reminder email an hour before</label>
+    ${input("slot_days", "Days ahead they can choose", a.slot_days ?? 3, 'type="number" min="1" max="14"')}<label>Test hours<span class="inline">${sel2("slot_from", a.slot_from ?? 10)} to ${sel2("slot_to", a.slot_to ?? 18)}</span></label>
     ${input("test_pass", "Test pass mark (%)", a.test_pass, 'type="number" min="1" max="100"')}${input("test_minutes", "Time for the test (minutes)", a.test_minutes, 'type="number" min="5" max="120"')}
     <div class="full"><h3>Test questions <small class="muted" id="test-by">${a.questions.length ? `${a.questions.length} questions${testBy === "ai" ? ", written by AI" : ""}` : a.ai.ready ? "None yet: the AI writes them from the job description when the first test goes out, or now with the button below." : "None yet: add some, or set up AI to write them."}</small></h3><div id="test-rows">${a.questions.map(testRow).join("")}</div>
     <div class="actions">${a.ai.ready ? '<button type="button" class="secondary" id="ai-test">✨ Write the test with AI</button>' : ""}<button type="button" class="ghost" id="add-mcq">Add multiple choice</button><button type="button" class="ghost" id="add-short">Add written question</button></div><p class="muted"><small>Multiple choice is marked at once (1 mark each). Written answers are marked 0–3 ${a.ai.ready ? "by the AI" : "by HR"} against the guide you write.</small></p></div>
@@ -97,6 +105,10 @@ async function automationDialog(openingId) {
           below_action: f.below_action,
           test_enabled: "test_enabled" in f,
           test_proctored: "test_proctored" in f,
+          test_booking: "test_booking" in f,
+          slot_days: Number(f.slot_days),
+          slot_from: Number(f.slot_from),
+          slot_to: Number(f.slot_to),
           test_pass: Number(f.test_pass),
           test_minutes: Number(f.test_minutes),
           questions: readTest(document.querySelector("dialog")),
@@ -151,7 +163,7 @@ function proctorHtml(t) {
   }</div>`;
 }
 function testHtml(t) {
-  const head = `<strong>Screening test</strong> · ${t.status === "marked" ? `${t.score}% <span class="pill ${t.passed ? "" : "neutral warn"}">${t.passed ? "Passed" : "Not passed"}</span> (pass ${t.pass_mark}%, marked by ${esc({ ai: "AI", hr: "HR", auto: "system" }[t.marked_by] || t.marked_by || "")})` : esc({ sent: "sent, not started", started: "in progress", submitted: "submitted, waiting to be marked", expired: "expired" }[t.status] || t.status)}`;
+  const head = `<strong>Screening test</strong> · ${t.status === "marked" ? `${t.score}% <span class="pill ${t.passed ? "" : "neutral warn"}">${t.passed ? "Passed" : "Not passed"}</span> (pass ${t.pass_mark}%, marked by ${esc({ ai: "AI", hr: "HR", auto: "system" }[t.marked_by] || t.marked_by || "")})` : esc({ sent: t.slot_at ? `booked for ${new Date(t.slot_at).toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}` : "sent, waiting for the candidate", started: "in progress", submitted: "submitted, waiting to be marked", expired: "expired" }[t.status] || t.status)}`;
   if (!["submitted", "marked"].includes(t.status)) return `<div class="activity">${head}${t.status === "started" ? proctorHtml(t) : ""}</div>`;
   return `<details class="activity" ${t.proctor_review === "pending" ? "open" : ""}><summary>${head}</summary>${proctorHtml(t)}${t.items
     .map(
