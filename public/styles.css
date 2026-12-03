@@ -4549,9 +4549,11 @@ th.num {
     bottom: 12px;
     max-width: none;
   }
-  /* Stacked tables: a card per row, the column heading beside each value. */
+  /* Stacked tables: a card per row, the column heading beside each value. The page scrolls,
+     not the list, so the list must not be capped in height (it would spill over the next card). */
   .table-wrap {
     overflow: visible;
+    max-height: none;
   }
   table.stackable,
   table.stackable tbody,

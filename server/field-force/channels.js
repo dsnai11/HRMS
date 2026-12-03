@@ -72,6 +72,56 @@ export async function sendWhatsapp(app, { companyId, day, step, people }, env = 
   }
 }
 
+// ---- WhatsApp no-movement alert (BRD FR-06): template body {{1}} first name, {{2}} hours. ----
+export async function sendStillWhatsapp(app, { companyId, day, person, hours }, env = process.env) {
+  const times = await clockOf(app.db, companyId);
+  if (!times.whatsapp || !whatsappReady(env)) return;
+  const at = new Date(app.clock()).toISOString();
+  const base = { companyId, userId: person.id, day, channel: "whatsapp", step: "still", at };
+  const to = digits(person.phone);
+  if (!to) return logContact(app.db, { ...base, status: "skipped", detail: "No valid mobile number" });
+  try {
+    const res = await fetch(`${graph(env)}/${encodeURIComponent(env.FF_WHATSAPP_PHONE_ID)}/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.WHATSAPP_TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        to,
+        type: "template",
+        template: {
+          name: times.wa_still_template,
+          language: { code: times.wa_language },
+          components: [{ type: "body", parameters: [{ type: "text", text: person.name.split(" ")[0] }, { type: "text", text: String(hours) }] }],
+        },
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error?.message || `WhatsApp answered ${res.status}`);
+    await logContact(app.db, { ...base, status: "sent", externalId: data.messages?.[0]?.id ?? null, detail: `No movement for ${hours} hours` });
+  } catch (e) {
+    await logContact(app.db, { ...base, status: "failed", detail: String(e.message).slice(0, 300) });
+  }
+}
+
+// ---- WhatsApp receipts: delivered and read, or failed after sending (BRD FR-01). ----
+export function whatsappStatusHandler(app) {
+  return async function takeFieldForceReceipt(st) {
+    if (!st?.id || !["delivered", "read", "failed"].includes(st.status)) return;
+    const when = st.timestamp ? new Date(Number(st.timestamp) * 1000).toISOString() : new Date(app.clock()).toISOString();
+    if (st.status === "failed")
+      await app.db
+        .prepare("UPDATE ff_contacts SET status='failed',detail=?,updated_at=? WHERE external_id=? AND channel='whatsapp' AND status='sent'")
+        .run(String(st.errors?.[0]?.title ?? st.errors?.[0]?.message ?? "Not delivered").slice(0, 300), when, st.id);
+    else
+      await app.db
+        .prepare(
+          `UPDATE ff_contacts SET delivered_at=COALESCE(delivered_at,?),read_at=CASE WHEN ?='read' THEN COALESCE(read_at,?) ELSE read_at END,updated_at=?
+           WHERE external_id=? AND channel='whatsapp'`,
+        )
+        .run(when, st.status, when, when, st.id);
+  };
+}
+
 // ---- WhatsApp in: a reason button tapped. Answers true when the message was Field Force's. ----
 export function whatsappHandler(app, env = process.env) {
   return async function takeFieldForceReply(value, m) {
@@ -217,4 +267,5 @@ export function registerChannels(router, app, env = process.env) {
     return send(200, { ok: true });
   });
   app.whatsappHandlers.push(whatsappHandler(app, env));
+  app.whatsappStatusHandlers?.push(whatsappStatusHandler(app));
 }

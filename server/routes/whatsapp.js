@@ -139,6 +139,14 @@ export function registerWhatsapp(router, app, env = process.env, fetchFn = (...a
             await db.prepare("UPDATE intake_sources SET last_error=? WHERE id=?").run(String(e.message).slice(0, 300), source.id);
           }
         }
+        // Delivery receipts (sent, delivered, read, failed) for messages we sent.
+        for (const st of (value.statuses ?? []).slice(0, 50))
+          for (const take of app.whatsappStatusHandlers ?? [])
+            try {
+              await take(st);
+            } catch {
+              /* a receipt is best-effort */
+            }
       }
     // Meta retries anything but a 200, so problems are recorded on the source instead.
     return send(200, { ok: true, outcome });

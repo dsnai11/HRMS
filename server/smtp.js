@@ -25,11 +25,12 @@ const header = (s) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(s)}?=`);
 const TYPES = { pdf: "application/pdf", ics: "text/calendar", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", csv: "text/csv" };
 
 /** The full message text (headers and body), with attachments as a multipart message. */
-export function buildMessage({ from, to, subject, text, attachments = [] }) {
+export function buildMessage({ from, to, cc = [], subject, text, attachments = [] }) {
   const host = addressOf(from).split("@")[1] || "localhost";
   const head = [
     `From: ${from}`,
     `To: ${to}`,
+    ...(cc.length ? [`Cc: ${cc.join(", ")}`] : []),
     `Subject: ${header(subject)}`,
     `Date: ${new Date().toUTCString()}`,
     `Message-ID: <${randomBytes(12).toString("hex")}@${host}>`,
@@ -56,7 +57,7 @@ export function buildMessage({ from, to, subject, text, attachments = [] }) {
 }
 
 /** Sends one message; resolves when the server accepts it, rejects with the server's reason. */
-export async function smtpSend(env, { to, subject, text, attachments }) {
+export async function smtpSend(env, { to, cc = [], subject, text, attachments }) {
   const port = Number(env.SMTP_PORT) || 587;
   const secure = env.SMTP_SECURE ? env.SMTP_SECURE === "true" : port === 465;
   const host = env.SMTP_HOST;
@@ -134,9 +135,10 @@ export async function smtpSend(env, { to, subject, text, attachments }) {
     }
     await say(`MAIL FROM:<${addressOf(env.MAIL_FROM)}>`, [250], "the sender (MAIL_FROM)");
     await say(`RCPT TO:<${addressOf(to)}>`, [250, 251], "the recipient");
+    for (const c of cc) await say(`RCPT TO:<${addressOf(c)}>`, [250, 251], "a copy (Cc) recipient");
     await say("DATA", [354], "the message");
     // A line starting with "." is doubled so it is not read as the end of the message.
-    const msg = buildMessage({ from: env.MAIL_FROM, to, subject, text, attachments }).replace(/\r\n\./g, "\r\n..");
+    const msg = buildMessage({ from: env.MAIL_FROM, to, cc, subject, text, attachments }).replace(/\r\n\./g, "\r\n..");
     await say(`${msg}\r\n.`, [250], "the message");
     socket.write("QUIT\r\n");
   } finally {

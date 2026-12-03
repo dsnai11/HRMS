@@ -155,7 +155,7 @@ test("Field Force activation: morning nudge, reminder, reasons and the 12:30 rep
   await at("2026-11-09T12:30:00");
   const report = (await notes()).slice(reminders);
   const toBoss = report.find((n) => n.user_id === boss);
-  assert.match(toBoss.title, /2 of your field team have not punched in today/);
+  assert.match(toBoss.title, /Field activation 2026-11-09: 2 in Boss's team need attention \(12:30\)/);
   assert.match(toBoss.body, /Not punched in and no reason given \(1\): Esha/);
   assert.match(toBoss.body, /Said they are on the way, not punched in yet \(1\): Bala/);
   assert.doesNotMatch(toBoss.body, /Asha|Chitra|Dev/);

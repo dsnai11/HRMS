@@ -213,6 +213,7 @@ export function createApp({
     features: {},
     // Modules that take some incoming WhatsApp messages: (value, message) => true if taken.
     whatsappHandlers: [],
+    whatsappStatusHandlers: [],
     production,
     company,
     timezone,

@@ -12,6 +12,8 @@ import { addDays, localToUtcMs } from "../calendar.js";
 import { companySettings, dayKind } from "../leave-ledger.js";
 import { TEAM_SQL } from "../attendance-report.js";
 import { branchScope, staffWith } from "../scope.js";
+import { chasePlans } from "./plan.js";
+import { markAutoLeave } from "./leave.js";
 
 export const TEAMS = { collection: "Collection", sales: "Sales" };
 export const REASONS = {
@@ -32,6 +34,13 @@ export const STATUS = {
   off: "Not a working day",
 };
 export const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const PLAN_STATUS = {
+  on_time: "Day plan in on time",
+  late: "Day plan in late",
+  waiting: "Day plan not in yet",
+  missing: "No day plan",
+};
+const today0 = (app) => app.dayOf(new Date(app.clock()).toISOString());
 
 export const localTime = (ms, tz) =>
   new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
@@ -47,6 +56,11 @@ const DEFAULT_CLOCK = {
   wa_language: "en",
   ivr: null,
   ai: null,
+  plan_on: false,
+  plan_by: "09:30",
+  auto_leave: false,
+  auto_leave_type_id: null,
+  wa_still_template: "ff_no_movement",
 };
 export async function clockOf(db, companyId) {
   const c = await db.prepare("SELECT * FROM ff_settings WHERE company_id=?").get(companyId);
@@ -62,6 +76,11 @@ export async function clockOf(db, companyId) {
     wa_language: c.wa_language,
     ivr: c.ivr_at ?? null,
     ai: c.ai_at ?? null,
+    plan_on: Boolean(c.plan_on),
+    plan_by: c.plan_by ?? "09:30",
+    auto_leave: Boolean(c.auto_leave),
+    auto_leave_type_id: c.auto_leave_type_id ?? null,
+    wa_still_template: c.wa_still_template ?? "ff_no_movement",
   };
 }
 // A reason given by the person (app, WhatsApp button, or a key pressed on a call). The latest
@@ -108,7 +127,7 @@ export async function dayStatus(app, companyId, day, { only = null, team = null,
   const inIds = `(${ids.map(() => "?").join(",")})`;
   const from = new Date(localToUtcMs(day, "00:00", timezone)).toISOString();
   const to = new Date(localToUtcMs(addDays(day, 1), "00:00", timezone)).toISOString();
-  const [holidays, chosen, roster, leave, onDuty, punches, log, contacts] = await Promise.all([
+  const [holidays, chosen, roster, leave, onDuty, punches, log, contacts, plans] = await Promise.all([
     db
       .prepare("SELECT branch_id FROM holidays WHERE company_id=? AND date=? AND optional=0")
       .all(companyId, day),
@@ -128,9 +147,13 @@ export async function dayStatus(app, companyId, day, { only = null, team = null,
       .all(from, to, ...ids),
     db.prepare(`SELECT * FROM ff_days WHERE day=? AND user_id IN ${inIds}`).all(day, ...ids),
     db
-      .prepare(`SELECT user_id,channel,step,status,reason,created_at FROM ff_contacts WHERE day=? AND user_id IN ${inIds} ORDER BY id`)
+      .prepare(`SELECT user_id,channel,step,status,reason,detail,created_at,delivered_at,read_at FROM ff_contacts WHERE day=? AND user_id IN ${inIds} ORDER BY id`)
       .all(day, ...ids),
+    db.prepare(`SELECT user_id,items,created_at,updated_at FROM ff_plans WHERE day=? AND user_id IN ${inIds}`).all(day, ...ids),
   ]);
+  const planOf = new Map(plans.map((r) => [r.user_id, r]));
+  const planByMs = localToUtcMs(day, times.plan_by, timezone);
+  const beforePlanBy = day > today0(app) || (day === today0(app) && app.clock() < planByMs);
   const contactsOf = new Map();
   for (const c of contacts) contactsOf.set(c.user_id, [...(contactsOf.get(c.user_id) ?? []), c]);
   const companyHoliday = holidays.some((h) => h.branch_id === null);
@@ -173,9 +196,30 @@ export async function dayStatus(app, companyId, day, { only = null, team = null,
                   ? "waiting"
                   : "no_reply";
       const { date_of_joining, ...person } = p;
+      // The day plan (To-Do) applies on a working day the person is not on leave or OD.
+      const plan = planOf.get(p.id);
+      const planItems = plan ? JSON.parse(plan.items) : [];
+      const planStatus = !times.plan_on || ["off", "leave", "od"].includes(status)
+        ? null
+        : plan && planItems.length
+          ? Date.parse(plan.created_at) <= planByMs
+            ? "on_time"
+            : "late"
+          : beforePlanBy
+            ? "waiting"
+            : "missing";
       return {
         ...person,
         status,
+        plan_status: planStatus,
+        plan: planItems,
+        plan_at: plan?.created_at ?? null,
+        plan_updated_at: plan?.updated_at ?? null,
+        plan_chased_at: e?.plan_chased_at ?? null,
+        auto_leave: Boolean(e?.leave_request_id && !e?.leave_undone_at),
+        leave_marked_at: e?.leave_marked_at ?? null,
+        leave_note: e?.leave_note ?? null,
+        leave_undone_at: e?.leave_undone_at ?? null,
         first_in: first,
         reason: e?.reason ?? null,
         reason_note: e?.reason_note ?? null,
@@ -212,11 +256,25 @@ const names = (list, max = 25) =>
         .map((p) => `${p.name}${p.employee_code ? ` (${p.employee_code})` : ""}${p.branch_name ? `, ${p.branch_name}` : ""}`)
         .join("; ") + (list.length > max ? `; and ${list.length - max} more` : "")
     : "";
-function reportText(list) {
+async function emailsOf(db, ids) {
+  if (!ids.length) return [];
+  const rows = await db
+    .prepare(`SELECT DISTINCT email FROM users WHERE active=1 AND email IS NOT NULL AND email<>'' AND id IN (${ids.map(() => "?").join(",")}) ORDER BY email`)
+    .all(...ids);
+  return rows.map((r) => r.email);
+}
+function reportText(list, leave = { marked: [], skipped: [] }, noPlan = []) {
   const group = (title, rows) => (rows.length ? `${title} (${rows.length}): ${names(rows)}.` : "");
+  const ids = new Set(list.map((p) => p.id));
+  const mine = (rows) => rows.filter((p) => ids.has(p.id));
+  const marked = new Set(leave.marked.map((p) => p.id));
   const by = (reason) => list.filter((p) => p.status === "reason" && p.reason === reason);
+  const skipped = mine(leave.skipped);
   return [
-    group("Not punched in and no reason given", list.filter((p) => p.status === "no_reply")),
+    group(`Marked on leave automatically (${leave.marked[0]?.leave_type ?? "leave"}), not punched in and no reason`, mine(leave.marked)),
+    group("Not punched in and no reason given", list.filter((p) => p.status === "no_reply" && !marked.has(p.id))),
+    skipped.length ? `Not marked on leave: ${skipped.map((p) => `${p.name} (${p.why})`).join("; ")}.` : "",
+    group("No day plan by the plan time", mine(noPlan)),
     group("Said they are on the way, not punched in yet", by("on_the_way")),
     group("Said they are on leave, but no leave is applied", by("on_leave")),
     group("App or network issue", by("app_issue")),
@@ -244,6 +302,7 @@ export async function runActivation(app) {
     if (hhmm < times.nudge) continue;
     const { people } = await dayStatus(app, companyId, day);
     const due = people.filter(pending);
+    await chasePlans(app, companyId, day, people, times, hhmm, at);
     if (hhmm < times.remind) {
       const ids = await mark(db, companyId, day, "nudged_at", due.filter((p) => !p.nudged_at).map((p) => p.id), at);
       if (ids.length) events.push({ companyId, day, step: "nudge", people: due.filter((p) => ids.includes(p.id)) });
@@ -272,28 +331,35 @@ export async function runActivation(app) {
         .get(companyId, day, at);
       if (!fresh) continue;
       await mark(db, companyId, day, "reported_at", due.map((p) => p.id), at);
-      if (!due.length) continue;
-      // Each manager hears about their own people; HR gets everyone.
+      // Automatic leave first (when HR has switched it on), so the report says who was marked.
+      const leave = await markAutoLeave(app, companyId, day, due, times, at);
+      const noPlan = times.plan_on ? people.filter((p) => p.plan_status === "missing") : [];
+      const listed = [...new Map([...due, ...noPlan].map((p) => [p.id, p])).values()];
+      if (!listed.length) continue;
+      const text = (list) => reportText(list, leave, noPlan);
+      // One email per manager, to HR with the manager in copy (Cc); the manager and HR also
+      // see it in the portal. People without a manager go to HR alone.
+      const hrStaff = await staffWith(db, companyId, ["attendance.read"]);
+      const hrEmails = await emailsOf(db, hrStaff.map((r) => r.id));
       const byManager = new Map();
-      for (const p of due) if (p.manager_id) byManager.set(p.manager_id, [...(byManager.get(p.manager_id) ?? []), p]);
-      for (const [managerId, list] of byManager)
-        await app.notify([managerId], {
+      for (const p of listed) byManager.set(p.manager_id ?? 0, [...(byManager.get(p.manager_id ?? 0) ?? []), p]);
+      for (const [managerId, list] of byManager) {
+        const manager = managerId ? await db.prepare("SELECT id,name,email,active FROM users WHERE id=?").get(managerId) : null;
+        const subject = `Field activation ${day}: ${list.length} ${manager ? `in ${manager.name}'s team ` : ""}need attention (${times.report})`;
+        const body = `${text(list)}\n\nOpen the HR portal → Field Force for the details and history.`;
+        const managerEmail = manager?.active && manager.email ? manager.email : null;
+        const to = hrEmails[0] ?? managerEmail;
+        if (to) await app.notify.mail(companyId, to, subject, body, [], { cc: [...hrEmails.slice(1), ...(managerEmail ? [managerEmail] : [])] });
+        if (manager?.active)
+          await app.notify([manager.id], { companyId, kind: "activation", title: subject, body: text(list), link: "fieldforce" });
+      }
+      if (hrStaff.length)
+        await app.notify(hrStaff.map((r) => r.id), {
           companyId,
           kind: "activation",
-          title: `${list.length} of your field team ${list.length === 1 ? "has" : "have"} not punched in today`,
-          body: reportText(list),
+          title: `Field activation ${day}: ${due.length} not punched in by ${times.report}${leave.marked.length ? `, ${leave.marked.length} marked on leave` : ""}`,
+          body: text(listed),
           link: "fieldforce",
-          email: true,
-        });
-      const hr = (await staffWith(db, companyId, ["attendance.read"])).map((r) => r.id);
-      if (hr.length)
-        await app.notify(hr, {
-          companyId,
-          kind: "activation",
-          title: `Field activation ${day}: ${due.length} not punched in by ${times.report}`,
-          body: reportText(due),
-          link: "fieldforce",
-          email: true,
         });
     }
   }
@@ -301,21 +367,26 @@ export async function runActivation(app) {
 }
 
 
-const summary = (people) => {
+export const summary = (people) => {
   const counts = Object.fromEntries(Object.keys(STATUS).map((k) => [k, 0]));
   const reasons = Object.fromEntries(Object.keys(REASONS).map((k) => [k, 0]));
+  const plans = Object.fromEntries(Object.keys(PLAN_STATUS).map((k) => [k, 0]));
+  let autoLeave = 0;
   for (const p of people) {
     counts[p.status]++;
     if (p.status === "reason") reasons[p.reason]++;
+    if (p.plan_status) plans[p.plan_status]++;
+    if (p.auto_leave) autoLeave++;
   }
-  return { counts, reasons, total: people.length };
+  return { counts, reasons, plans, auto_leave: autoLeave, total: people.length };
 };
-const withLabels = (people) =>
+export const withLabels = (people) =>
   people.map((p) => ({
     ...p,
     team_label: TEAMS[p.field_team],
     status_label: STATUS[p.status],
     reason_label: p.reason ? REASONS[p.reason] : null,
+    plan_status_label: p.plan_status ? PLAN_STATUS[p.plan_status] : null,
   }));
 
 export function registerActivation(router, app) {
@@ -410,7 +481,23 @@ export function registerActivation(router, app) {
       if (typeof b.whatsapp !== "boolean") throw new HttpError(400, "WhatsApp must be true or false.");
       next.whatsapp = b.whatsapp;
     }
-    for (const k of ["wa_nudge_template", "wa_remind_template"])
+    for (const k of ["plan_on", "auto_leave"])
+      if (b[k] !== undefined) {
+        if (typeof b[k] !== "boolean") throw new HttpError(400, "On/off settings must be true or false.");
+        next[k] = b[k];
+      }
+    if (b.plan_by !== undefined) next.plan_by = time(b.plan_by);
+    if (b.auto_leave_type_id !== undefined) {
+      if (b.auto_leave_type_id === null || b.auto_leave_type_id === "") next.auto_leave_type_id = null;
+      else {
+        const t = await db.prepare("SELECT id FROM leave_types WHERE id=? AND company_id=? AND active=1").get(Number(b.auto_leave_type_id), companyId);
+        if (!t) throw new HttpError(400, "Choose an active leave type.");
+        next.auto_leave_type_id = t.id;
+      }
+    }
+    if (next.auto_leave && !next.auto_leave_type_id)
+      throw new HttpError(400, "Choose the leave type to mark automatically (Leave Without Pay is usual).");
+    for (const k of ["wa_nudge_template", "wa_remind_template", "wa_still_template"])
       if (b[k] !== undefined) {
         if (typeof b[k] !== "string" || !/^[a-z0-9_]{1,512}$/.test(b[k]))
           throw new HttpError(400, "WhatsApp template names use small letters, numbers and _ only, as registered with Meta.");
@@ -424,13 +511,18 @@ export function registerActivation(router, app) {
     const order = [next.nudge, next.remind, next.ivr, next.ai, next.report].filter(Boolean);
     if (order.some((t, i) => i > 0 && t <= order[i - 1]))
       throw new HttpError(400, "The times must run in order: morning message, reminder, IVR call, AI call, then report.");
+    if (next.plan_on && (next.plan_by <= next.nudge || next.plan_by >= next.report))
+      throw new HttpError(400, "The day plan time must come after the morning message and before the report.");
     await db
       .prepare(
-        `INSERT INTO ff_settings(company_id,active,nudge_at,remind_at,report_at,whatsapp,wa_nudge_template,wa_remind_template,wa_language,ivr_at,ai_at)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?)
+        `INSERT INTO ff_settings(company_id,active,nudge_at,remind_at,report_at,whatsapp,wa_nudge_template,wa_remind_template,wa_language,ivr_at,ai_at,
+           plan_on,plan_by,auto_leave,auto_leave_type_id,wa_still_template)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT (company_id) DO UPDATE SET active=EXCLUDED.active,nudge_at=EXCLUDED.nudge_at,remind_at=EXCLUDED.remind_at,
            report_at=EXCLUDED.report_at,whatsapp=EXCLUDED.whatsapp,wa_nudge_template=EXCLUDED.wa_nudge_template,
-           wa_remind_template=EXCLUDED.wa_remind_template,wa_language=EXCLUDED.wa_language,ivr_at=EXCLUDED.ivr_at,ai_at=EXCLUDED.ai_at`,
+           wa_remind_template=EXCLUDED.wa_remind_template,wa_language=EXCLUDED.wa_language,ivr_at=EXCLUDED.ivr_at,ai_at=EXCLUDED.ai_at,
+           plan_on=EXCLUDED.plan_on,plan_by=EXCLUDED.plan_by,auto_leave=EXCLUDED.auto_leave,auto_leave_type_id=EXCLUDED.auto_leave_type_id,
+           wa_still_template=EXCLUDED.wa_still_template`,
       )
       .run(
         companyId,
@@ -444,6 +536,11 @@ export function registerActivation(router, app) {
         next.wa_language,
         next.ivr,
         next.ai,
+        next.plan_on ? 1 : 0,
+        next.plan_by,
+        next.auto_leave ? 1 : 0,
+        next.auto_leave_type_id,
+        next.wa_still_template,
       );
     await audit("activation_settings_updated", next);
     return send(200, next);

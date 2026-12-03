@@ -16,8 +16,8 @@ Morning messages), which is off until HR turns it on.
 
 | Part | Where |
 | --- | --- |
-| Server code | `server/field-force/` (this folder): `index.js` is the only entry point; `activation.js` (Phase 1), `channels.js` (Phase 2), `tracking.js` (Phase 3) |
-| Database | `server/migrations/067_field_force.sql`, `068_field_force_escalation.sql`, `069_field_force_tracking.sql`: tables `ff_staff`, `ff_settings`, `ff_days`, `ff_reports`, `ff_contacts`, `ff_consents`, `ff_pings`, `ff_visits`, `ff_alerts` (no columns on shared tables) |
+| Server code | `server/field-force/` (this folder): `index.js` is the only entry point; `activation.js` (Phase 1), `channels.js` (Phase 2), `tracking.js` (Phase 3), `plan.js` (day plan), `leave.js` (automatic leave), `dashboard.js` (dashboard and log) |
+| Database | `server/migrations/067_field_force.sql`, `068_field_force_escalation.sql`, `069_field_force_tracking.sql`, `086_field_force_brd.sql`: tables `ff_staff`, `ff_settings`, `ff_days`, `ff_reports`, `ff_contacts`, `ff_consents`, `ff_pings`, `ff_visits`, `ff_alerts`, `ff_plans` (one shared column: `email_outbox.cc`, used by any email with a copy) |
 | API | everything under `/api/field-force/` |
 | Portal | `public/field-force.js`, the **Field Force** menu group |
 | Phone app | `mobile/src/screens/FieldForce.tsx` (Home card), `mobile/src/fieldForceTask.ts` (background location) |
@@ -36,24 +36,34 @@ Morning messages), which is off until HR turns it on.
    ("Allow all the time" stays blocked); the `expo-task-manager` package.
 5. Generic hooks it uses, not specific to it: `app.features` (listed in `GET /api/config`),
    `app.whatsappHandlers` (the shared WhatsApp webhook offers each incoming message to these
-   first; Field Force takes only its own reason buttons, `ff:` payloads), `app.notify`, and
-   the `{ lane: "self" }` route option.
+   first; Field Force takes only its own reason buttons, `ff:` payloads),
+   `app.whatsappStatusHandlers` (delivery receipts from the same webhook), `app.notify` and
+   `app.notify.mail` (with `cc`), and the `{ lane: "self" }` route option.
 
 To remove the module completely: delete the parts in the first table and these lines, then
 drop the `ff_` tables.
 
-## What it reads from the HRMS (read-only)
+## What it reads from the HRMS, and the one thing it writes
 
 Employees, branches, managers, punches (`shifts`), leave days, on-duty requests, holidays,
 optional-holiday choices, rosters and weekly offs: to know who is working today and who
-has punched in. It never changes attendance, leave or any other HR record.
+has punched in. It never changes attendance.
+
+The one write: **automatic leave** (`leave.js`), only when HR switches it on and chooses the
+leave type. At the report time, each person still not punched in, with no reason by any
+route, gets a full-day approved leave request, two `leave_days` rows and a `used` ledger
+entry, exactly as a normal approval makes (`decided_by` empty, a note saying it was
+automatic). Skipped: existing leave for any part of the day, not enough balance of a
+limited type. If they punch in later that day, it is cancelled with a `reversal` ledger
+entry. Both are audited (`ff_leave_marked`, `ff_leave_undone`).
 
 ## Phases
 
 **Phase 1, activation (built).** Field staff (per person: Collection or Sales) get a phone
 notification at the morning time if not punched in, a reminder asking for a reason at the
 reminder time (answered on the app's Home screen), and their manager and HR get a report at
-the report time. Report only: no automatic leave.
+the report time. The report is emailed to HR with the manager in copy, one email per
+manager's team.
 
 **Phase 2, escalation (built, off until set up).**
 - WhatsApp: the morning message and the reminder also go as WhatsApp templates; the
@@ -80,6 +90,20 @@ signal". HR and the person's own manager see distance, visits and alerts per day
 route on a map (each view logged). Points can also come from a tracker CSV. Points are
 deleted after the retention period (default 90 days); visits are kept.
 
-**Not built yet (needs outside access or decisions):** the 9:30 day-plan check (CLU /
-Synoriq access) and customer visit verification calls (customer and loan phone numbers,
-customer consent, RBI calling-hour rules). Visits logged in the app are the starting point.
+**Synoriq BRD (built, each part off until switched on).**
+- Day plan (To-Do, FR-02): field staff list today's customers or markets in the app (up to
+  20 places: name, area, purpose, time) by the plan time (default 9:30). The first save
+  decides on time or late; it can be changed all day. A reminder goes once after the plan
+  time; the report lists those without one. Kept in the HRMS, not in Synoriq.
+- Automatic leave (FR-07): see above.
+- WhatsApp receipts (FR-01): delivered and read times on each message, from Meta's status
+  callbacks; failures after sending are marked failed.
+- No-movement WhatsApp (FR-06): when tracking finds no movement, the person also gets the
+  `wa_still_template` WhatsApp (first name, hours), as well as the app notification.
+- Dashboard and log (sections 4 and 6): `GET /api/field-force/dashboard` (counts by day,
+  up to 31 days) and `GET /api/field-force/log?format=csv` (one line per person per day;
+  each download audited).
+
+**Not built yet (needs outside access or decisions):** customer visit verification calls
+(customer and loan phone numbers, customer consent, RBI calling-hour rules). Visits logged
+in the app are the starting point.

@@ -4,6 +4,9 @@
 import { SMS_KINDS, sendSms, smsConfigured } from "./sms.js";
 import { mailReady, smtpSend } from "./smtp.js";
 
+// Copies (Cc) are kept in the outbox row as comma-separated addresses.
+const ccList = (cc) => (cc ? String(cc).split(",").map((x) => x.trim()).filter(Boolean) : []);
+
 export function createNotifier(app, env = process.env) {
   const { db, clock } = app;
   const mailConfigured = () => mailReady(env);
@@ -12,7 +15,7 @@ export function createNotifier(app, env = process.env) {
     try {
       // The company's own mail server when SMTP is set; otherwise Resend.
       if (env.SMTP_HOST && !env.RESEND_API_KEY) {
-        await smtpSend(env, { to: row.to_email, subject: row.subject, text: row.body, attachments: row.attachments });
+        await smtpSend(env, { to: row.to_email, cc: ccList(row.cc), subject: row.subject, text: row.body, attachments: row.attachments });
         await db
           .prepare("UPDATE email_outbox SET status='sent',sent_at=? WHERE id=?")
           .run(new Date(clock()).toISOString(), row.id);
@@ -27,6 +30,7 @@ export function createNotifier(app, env = process.env) {
         body: JSON.stringify({
           from: env.MAIL_FROM,
           to: [row.to_email],
+          ...(ccList(row.cc).length ? { cc: ccList(row.cc) } : {}),
           subject: row.subject,
           text: row.body,
           ...(row.attachments ? { attachments: row.attachments } : {}),
@@ -71,25 +75,26 @@ export function createNotifier(app, env = process.env) {
   async function resumeQueue() {
     if (!mailConfigured()) return 0;
     const rows = await db
-      .prepare("SELECT id,to_email,subject,body FROM email_outbox WHERE status='pending' AND created_at>? ORDER BY id LIMIT 20000")
+      .prepare("SELECT id,to_email,cc,subject,body FROM email_outbox WHERE status='pending' AND created_at>? ORDER BY id LIMIT 20000")
       .all(new Date(clock() - 86400000).toISOString());
     for (const r of rows) dispatch(r);
     return rows.length;
   }
 
   /** Plain email to anyone (e.g. a candidate with no login yet); resolves false if mail is not configured. */
-  async function mail(companyId, to, subject, body, attachments) {
+  async function mail(companyId, to, subject, body, attachments, { cc = [] } = {}) {
     if (!mailConfigured() || !to) return false;
+    const copies = [...new Set(cc.filter((c) => c && c !== to))].join(",") || null;
     const outbox = Number(
       (
         await db
           .prepare(
-            "INSERT INTO email_outbox(company_id,to_email,subject,body,created_at) VALUES(?,?,?,?,?)",
+            "INSERT INTO email_outbox(company_id,to_email,cc,subject,body,created_at) VALUES(?,?,?,?,?,?)",
           )
-          .run(companyId, to, subject, body, new Date(clock()).toISOString())
+          .run(companyId, to, copies, subject, body, new Date(clock()).toISOString())
       ).lastInsertRowid,
     );
-    dispatch({ id: outbox, to_email: to, subject, body, attachments });
+    dispatch({ id: outbox, to_email: to, cc: copies, subject, body, attachments });
     return true;
   }
 

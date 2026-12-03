@@ -9,12 +9,24 @@ const faTime = (iso) =>
 const FA_VIA = { app: "in the app", whatsapp: "by WhatsApp", ivr: "on the IVR call", ai: "on the AI call" };
 const FA_CHANNEL = { whatsapp: "WhatsApp", ivr: "IVR call", ai: "AI call" };
 const FA_CONTACT = { sent: "sent", failed: "failed", answered: "answered", no_answer: "no answer", skipped: "no mobile number" };
+const FA_STEP = { nudge: " (morning)", remind: " (reminder)", plan: " (day plan)", still: " (no movement)" };
+// A WhatsApp message shows how far it got: sent, delivered, read (BRD FR-01).
+const faContactStatus = (c) => (c.status === "sent" && c.read_at ? "read" : c.status === "sent" && c.delivered_at ? "delivered" : FA_CONTACT[c.status] ?? c.status);
 const faContacts = (list = []) =>
   list.length
     ? list
-        .map((c) => `<small>${esc(FA_CHANNEL[c.channel])}${c.channel === "whatsapp" ? (c.step === "nudge" ? " (morning)" : " (reminder)") : ""}: ${esc(FA_CONTACT[c.status])}</small>`)
+        .map((c) => `<small>${esc(FA_CHANNEL[c.channel])}${c.channel === "whatsapp" ? FA_STEP[c.step] ?? "" : ""}: ${esc(faContactStatus(c))}</small>`)
         .join("")
     : "—";
+const FA_PLAN_PILL = { on_time: "", late: "neutral warn", waiting: "neutral", missing: "neutral warn" };
+const faPlan = (p) =>
+  p.plan_status
+    ? `<span class="pill ${FA_PLAN_PILL[p.plan_status]}">${esc(p.plan_status_label)}</span>${p.plan.length ? `<small>${p.plan.map((it) => esc(it.place + (it.area ? `, ${it.area}` : ""))).join("; ")}</small>` : ""}${p.plan_at ? `<small>at ${faTime(p.plan_at)}</small>` : ""}`
+    : "—";
+const faLeaveNote = (p) =>
+  p.leave_marked_at
+    ? `<small>${p.leave_undone_at ? `Automatic leave removed at ${faTime(p.leave_undone_at)} (punched in)` : `Marked ${esc(p.leave_note || "leave")} automatically at ${faTime(p.leave_marked_at)}`}</small>`
+    : "";
 const faWho = (p) => `${esc(p.name)}${p.employee_code ? ` (${esc(p.employee_code)})` : ""}`;
 
 async function fieldActivationPage(id) {
@@ -48,16 +60,18 @@ async function fieldActivationPage(id) {
         : ""
     }<button>Show</button></form><p class="muted">${
       data.times.on
-        ? `Each working day: a message at ${esc(data.times.nudge)} to punch in, a reminder at ${esc(data.times.remind)} asking anyone not started for a reason, and a report to managers and HR at ${esc(data.times.report)}. Punched in by ${esc(data.times.remind)} counts as on time. Nobody's attendance or leave is changed.`
+        ? `Each working day: a message at ${esc(data.times.nudge)} to punch in, a reminder at ${esc(data.times.remind)} asking anyone not started for a reason, and a report to managers and HR at ${esc(data.times.report)}. Punched in by ${esc(data.times.remind)} counts as on time.${data.times.plan_on ? ` Field staff list where they will go today in the app by ${esc(data.times.plan_by)}.` : ""}${data.times.auto_leave ? " At the report time anyone still not punched in and with no reason is marked on leave automatically; it is removed if they punch in later that day." : " Nobody's attendance or leave is changed."}`
         : "The morning messages are switched off. The list still shows who has punched in."
     }</p></div>` +
-    `<div class="stats">${tile("Punched in on time", c.on_time, `of ${working} working today`, true)}${tile("Punched in late", c.late)}${tile("Gave a reason", c.reason, reasons)}${tile(c.waiting ? "Not punched in yet" : "Not punched in, no reason", c.no_reply + c.waiting, c.leave || c.od ? `${c.leave} on leave · ${c.od} on duty` : "")}</div>` +
+    `<div class="stats">${tile("Punched in on time", c.on_time, `of ${working} working today`, true)}${tile("Punched in late", c.late)}${tile("Gave a reason", c.reason, reasons)}${tile(c.waiting ? "Not punched in yet" : "Not punched in, no reason", c.no_reply + c.waiting, c.leave || c.od ? `${c.leave} on leave · ${c.od} on duty` : "")}${
+      data.times.plan_on ? tile("Day plan in", data.plans.on_time + data.plans.late, `${data.plans.late} late · ${data.plans.missing} missing`) : ""
+    }${data.auto_leave ? tile("Marked on leave automatically", data.auto_leave) : ""}</div>` +
     `<div class="card"><h2>Field staff (${data.total})</h2><div id="fa-list"></div></div>`;
   pagedList(document.querySelector("#fa-list"), data.people, {
-    head: "<tr><th>Employee</th><th>Team</th><th>Branch</th><th>Manager</th><th>Today</th><th>Punched in</th><th>Reason</th><th>Contacted</th></tr>",
+    head: `<tr><th>Employee</th><th>Team</th><th>Branch</th><th>Manager</th><th>Today</th><th>Punched in</th>${data.times.plan_on ? "<th>Day plan</th>" : ""}<th>Reason</th><th>Contacted</th></tr>`,
     row: (p) =>
-      `<tr><td>${faWho(p)}</td><td>${esc(p.team_label)}</td><td>${esc(p.branch_name || "—")}</td><td>${esc(p.manager_name || "—")}</td><td><span class="pill ${FA_PILL[p.status]}">${esc(p.status_label)}</span></td><td>${faTime(p.first_in) || "—"}</td><td>${p.reason_label ? `${esc(p.reason_label)}${p.reason_note ? `<small>${esc(p.reason_note)}</small>` : ""}<small>at ${faTime(p.reason_at)}${p.reason_via ? ` · ${esc(FA_VIA[p.reason_via] ?? p.reason_via)}` : ""}</small>` : "—"}</td><td>${faContacts(p.contacts)}</td></tr>`,
-    text: (p) => `${p.name} ${p.employee_code || ""} ${p.branch_name || ""} ${p.manager_name || ""} ${p.status_label} ${p.reason_label || ""}`,
+      `<tr><td>${faWho(p)}</td><td>${esc(p.team_label)}</td><td>${esc(p.branch_name || "—")}</td><td>${esc(p.manager_name || "—")}</td><td><span class="pill ${FA_PILL[p.status]}">${esc(p.status_label)}</span>${faLeaveNote(p)}</td><td>${faTime(p.first_in) || "—"}</td>${data.times.plan_on ? `<td>${faPlan(p)}</td>` : ""}<td>${p.reason_label ? `${esc(p.reason_label)}${p.reason_note ? `<small>${esc(p.reason_note)}</small>` : ""}<small>at ${faTime(p.reason_at)}${p.reason_via ? ` · ${esc(FA_VIA[p.reason_via] ?? p.reason_via)}` : ""}</small>` : "—"}</td><td>${faContacts(p.contacts)}</td></tr>`,
+    text: (p) => `${p.name} ${p.employee_code || ""} ${p.branch_name || ""} ${p.manager_name || ""} ${p.status_label} ${p.reason_label || ""} ${p.plan_status_label || ""} ${p.plan.map((it) => it.place).join(" ")}`,
     label: "people",
   });
   document.querySelector("#fa-filters").onsubmit = (e) => {
@@ -69,7 +83,7 @@ async function fieldActivationPage(id) {
   document.querySelector("#fa-export").onclick = () => {
     const field = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const lines = [
-      ["Employee code", "Name", "Team", "Branch", "Manager", "Today", "Punched in", "Reason", "Note", "Reason given at", "Reason given", "Contacted"],
+      ["Employee code", "Name", "Team", "Branch", "Manager", "Today", "Punched in", "Day plan", "Places", "Reason", "Note", "Reason given at", "Reason given", "Contacted", "Automatic leave"],
       ...data.people.map((p) => [
         p.employee_code,
         p.name,
@@ -78,11 +92,14 @@ async function fieldActivationPage(id) {
         p.manager_name,
         p.status_label,
         faTime(p.first_in),
+        p.plan_status_label,
+        p.plan.map((it) => it.place + (it.area ? `, ${it.area}` : "")).join("; "),
         p.reason_label,
         p.reason_note,
         faTime(p.reason_at),
         FA_VIA[p.reason_via] ?? "",
-        (p.contacts ?? []).map((c) => `${FA_CHANNEL[c.channel]} ${c.step}: ${FA_CONTACT[c.status]}`).join("; "),
+        (p.contacts ?? []).map((c) => `${FA_CHANNEL[c.channel]} ${c.step}: ${faContactStatus(c)}`).join("; "),
+        p.leave_marked_at ? (p.leave_undone_at ? `Removed ${faTime(p.leave_undone_at)} (punched in)` : `${p.leave_note || "Leave"} at ${faTime(p.leave_marked_at)}`) : "",
       ]),
     ];
     const url = URL.createObjectURL(new Blob(["﻿" + lines.map((l) => l.map(field).join(",")).join("\r\n")], { type: "text/csv" }));
@@ -91,6 +108,7 @@ async function fieldActivationPage(id) {
   };
   await faMovementCard(id, hrView);
   if (hrView) {
+    await faDashboardCard(id);
     await faClockCard(id);
     await faTrackingCard(id);
     await faTeamCard(id, org);
@@ -216,18 +234,96 @@ async function faTrackingCard(id) {
 }
 
 // ---- setup: the morning clock ---------------------------------------------------------------------------
+
+// ---- BRD dashboard: day-by-day counts over a range, and the full log as CSV (audit trail) ----------------
+let faDash = null;
+async function faDashboardCard(id) {
+  const to = faState.date;
+  faDash ??= { from: new Date(Date.parse(`${to}T00:00:00Z`) - 6 * 864e5).toISOString().slice(0, 10), to };
+  const qs = new URLSearchParams({ from: faDash.from, to: faDash.to });
+  if (faState.team) qs.set("team", faState.team);
+  if (faState.branch) qs.set("branch_id", faState.branch);
+  const card = document.createElement("div");
+  card.className = "card";
+  let d;
+  try {
+    d = await api(`/field-force/dashboard?${qs}`);
+  } catch (e) {
+    d = { days: [], error: e.message };
+  }
+  if (id !== renderId) return;
+  const sum = (f) => d.days.reduce((s, x) => s + f(x), 0);
+  const wa = (x, k) => x.contacts.whatsapp[k];
+  const calls = (x, k) => x.contacts.ivr[k] + x.contacts.ai[k];
+  const pct = (a, b) => (b ? `${Math.round((a * 100) / b)}%` : "—");
+  const stat = (label, value, hint, featured = false) =>
+    `<div class="stat ${featured ? "featured" : ""}"><div class="stat-label">${esc(label)}</div><div class="stat-value">${value}</div><small>${esc(hint)}</small></div>`;
+  card.innerHTML = `<h2>Dashboard and log</h2><form class="filters" id="fa-dash"><label>From<input type="date" name="from" value="${esc(faDash.from)}" required></label><label>To<input type="date" name="to" value="${esc(faDash.to)}" required></label><button>Show</button><button type="button" class="secondary" id="fa-log">↓ Full log (CSV)</button></form>${
+    d.error
+      ? `<p class="muted">${esc(d.error)}</p>`
+      : `<p class="muted">Up to 31 days, with the team and branch chosen above. The full log has one line per person per working day: first punch, day plan and places, reason and how it came, every message and call (with WhatsApp delivered and read), movement alerts and automatic leave.</p>
+  <div class="stats">${stat("Punched in on time", pct(sum((x) => x.counts.on_time), sum((x) => x.working)), `${sum((x) => x.counts.on_time)} of ${sum((x) => x.working)} working days`, true)}${stat(
+    "Day plan in on time",
+    sum((x) => x.plans.on_time),
+    `${sum((x) => x.plans.late)} late · ${sum((x) => x.plans.missing)} missing`,
+  )}${stat("WhatsApp read", pct(sum((x) => wa(x, "read")), sum((x) => wa(x, "sent") + wa(x, "answered"))), `${sum((x) => wa(x, "delivered"))} delivered · ${sum((x) => wa(x, "failed"))} failed`)}${stat(
+    "Marked on leave automatically",
+    sum((x) => x.auto_leave),
+    `${sum((x) => x.alerts.no_movement)} no-movement alerts · ${sum((x) => x.alerts.to_manager)} to managers`,
+  )}</div>
+  <div class="table-wrap"><table><thead><tr><th>Date</th><th>Working</th><th>On time</th><th>Late</th><th>Reason given</th><th>No reply</th><th>Plan on time</th><th>Plan late / missing</th><th>Calls answered</th><th>Auto leave</th><th>No movement</th></tr></thead><tbody>${
+    d.days
+      .filter((x) => x.working)
+      .map(
+        (x) =>
+          `<tr><td>${esc(x.day)}</td><td>${x.working}</td><td>${x.counts.on_time}</td><td>${x.counts.late}</td><td>${x.counts.reason}</td><td>${x.counts.no_reply}</td><td>${x.plans.on_time}</td><td>${x.plans.late} / ${x.plans.missing}</td><td>${calls(x, "answered")} of ${calls(x, "answered") + calls(x, "no_answer") + calls(x, "sent") + calls(x, "failed")}</td><td>${x.auto_leave}</td><td>${x.alerts.no_movement}</td></tr>`,
+      )
+      .join("") || '<tr><td colspan="11" class="muted">No working days in this range.</td></tr>'
+  }</tbody></table></div>`
+  }`;
+  document.querySelector("#content").append(card);
+  card.querySelector("#fa-dash").onsubmit = (e) => {
+    e.preventDefault();
+    faDash = Object.fromEntries(new FormData(e.target));
+    render();
+  };
+  card.querySelector("#fa-log").onclick = (e) =>
+    busy(e.currentTarget, () => {
+      const q = new URLSearchParams({ from: faDash.from, to: faDash.to, format: "csv" });
+      if (faState.team) q.set("team", faState.team);
+      if (faState.branch) q.set("branch_id", faState.branch);
+      return download(`/field-force/log?${q}`, `field-force-${faDash.from}-to-${faDash.to}.csv`);
+    });
+}
+
 async function faClockCard(id) {
-  const [s, ready] = await Promise.all([api("/field-force/settings"), api("/field-force/channels")]);
+  const [s, ready, types] = await Promise.all([
+    api("/field-force/settings"),
+    api("/field-force/channels"),
+    has("leave.manage") ? api("/admin/leave-types").catch(() => []) : [],
+  ]);
+  const leaveTypes = Array.isArray(types) ? types : [];
   if (id !== renderId) return;
   const editable = has("employees.write");
   const card = document.createElement("div");
   card.className = "card";
   card.innerHTML = `<h2>Morning messages</h2><p class="muted">Field staff who have not punched in get a phone notification at the first time, and a reminder at the second asking for a reason, which they give on the app's Home screen (on the way, on leave, app or network issue, or call me). At the third time each manager gets the list of their people who have not started, and HR gets everyone. Weekly offs, holidays, rest days, leave and on-duty days are skipped. Phone notifications reach phones only once push is set up (FCM); until then people see the reminder when they open the app. The report is emailed once email is set up.</p><label class="check"><input type="checkbox" id="fa-on" ${s.on ? "checked" : ""} ${editable ? "" : "disabled"}> Send the morning messages and the report</label><div class="actions"><label>Morning message<input type="time" id="fa-nudge" value="${esc(s.nudge)}" ${editable ? "" : "disabled"}></label><label>Reminder and reason<input type="time" id="fa-remind" value="${esc(s.remind)}" ${editable ? "" : "disabled"}></label><label>Report to managers and HR<input type="time" id="fa-report" value="${esc(s.report)}" ${editable ? "" : "disabled"}></label></div>
+  <h3>Day plan (To-Do)</h3>
+  <label class="check"><input type="checkbox" id="fa-plan-on" ${s.plan_on ? "checked" : ""} ${editable ? "" : "disabled"}> Field staff list the customers or markets they will visit today in the phone app</label>
+  <div class="actions"><label>Day plan due by<input type="time" id="fa-plan-by" value="${esc(s.plan_by)}" ${editable ? "" : "disabled"}></label></div>
+  <p class="muted">Anyone without a plan by this time gets a reminder, and the report lists them. The first save decides whether it was on time; the plan can still be changed during the day.</p>
+  <h3>Automatic leave at the report time</h3>
+  <label class="check"><input type="checkbox" id="fa-auto" ${s.auto_leave ? "checked" : ""} ${editable ? "" : "disabled"}> Mark anyone still not punched in, with no reason by any route, on leave</label>
+  <div class="actions"><label>Leave type<select id="fa-auto-type" ${editable ? "" : "disabled"}><option value="">Choose…</option>${leaveTypes
+    .filter((x) => x.active)
+    .map((x) => `<option value="${x.id}" ${x.id === s.auto_leave_type_id ? "selected" : ""}>${esc(x.name)} (${esc(x.code)})</option>`)
+    .join("")}${s.auto_leave_type_id && !leaveTypes.some((x) => x.id === s.auto_leave_type_id) ? `<option value="${s.auto_leave_type_id}" selected>Current type</option>` : ""}</select></label></div>
+  <p class="muted">A full-day leave, approved at once, with the usual balance entry. Never marked: anyone who punched in, gave a reason (for example "on the way to a customer"), is on duty, or already has leave for any part of the day; or anyone without enough balance of a limited leave type. If they punch in later the same day it is removed automatically. HR can also cancel it from the leave screen. Leave Without Pay is the usual choice.</p>
   <h3>Escalation (optional)</h3>
   <p class="muted">Set up: phone notifications ${ready.push_ready ? "✓" : "✗ (not set up)"} · email ${ready.email_ready ? "✓" : "✗ (not set up)"} · WhatsApp ${ready.whatsapp_ready ? "✓" : "✗ (needs FF_WHATSAPP_PHONE_ID and the WhatsApp token)"} · calls ${ready.calls_ready ? "✓" : "✗ (needs a calling provider: FF_CALL_URL and FF_CALL_TOKEN)"}.</p>
   <label class="check"><input type="checkbox" id="fa-wa" ${s.whatsapp ? "checked" : ""} ${editable ? "" : "disabled"}> Also send the morning message and the reminder by WhatsApp, with reason buttons</label>
-  <div class="actions"><label>Morning template<input id="fa-wa-nudge" value="${esc(s.wa_nudge_template)}" ${editable ? "" : "disabled"}></label><label>Reminder template<input id="fa-wa-remind" value="${esc(s.wa_remind_template)}" ${editable ? "" : "disabled"}></label><label>Language<input id="fa-wa-lang" value="${esc(s.wa_language)}" maxlength="6" ${editable ? "" : "disabled"}></label></div>
-  <p class="muted">Register both templates with Meta first. Morning: one variable, the first name ("Good morning {{1}}, please punch in to start your day."). Reminder: the first name and four quick-reply buttons in this order: On the way, On leave, App or network issue, Call me.</p>
+  <div class="actions"><label>Morning template<input id="fa-wa-nudge" value="${esc(s.wa_nudge_template)}" ${editable ? "" : "disabled"}></label><label>Reminder template<input id="fa-wa-remind" value="${esc(s.wa_remind_template)}" ${editable ? "" : "disabled"}></label><label>Language<input id="fa-wa-lang" value="${esc(s.wa_language)}" maxlength="6" ${editable ? "" : "disabled"}></label><label>No-movement template<input id="fa-wa-still" value="${esc(s.wa_still_template)}" ${editable ? "" : "disabled"}></label></div>
+  <p class="muted">Register both templates with Meta first. Morning: one variable, the first name ("Good morning {{1}}, please punch in to start your day."). Reminder: the first name and four quick-reply buttons in this order: On the way, On leave, App or network issue, Call me. No movement: the first name and the hours ("{{1}}, your location has not changed for {{2}} hours. Please update your status."); it goes when location tracking finds no movement. Delivered and read receipts show in the list above.</p>
   <div class="actions"><label>IVR call (press a key)<input type="time" id="fa-ivr" value="${esc(s.ivr || "")}" ${editable ? "" : "disabled"}></label><label>AI voice call<input type="time" id="fa-ai" value="${esc(s.ai || "")}" ${editable ? "" : "disabled"}></label>${editable ? '<button class="secondary" id="fa-save">Save</button>' : ""}</div>
   <p class="muted">Leave a call time blank to skip that call. Calls go only to people still not punched in and without a reason, once each, between the reminder and the report. Answers (key 1 to 4) are saved as their reason.</p>`;
   document.querySelector("#content").append(card);
@@ -245,6 +341,11 @@ async function faClockCard(id) {
           wa_nudge_template: v("#fa-wa-nudge").trim(),
           wa_remind_template: v("#fa-wa-remind").trim(),
           wa_language: v("#fa-wa-lang").trim(),
+          wa_still_template: v("#fa-wa-still").trim(),
+          plan_on: card.querySelector("#fa-plan-on").checked,
+          plan_by: v("#fa-plan-by"),
+          auto_leave: card.querySelector("#fa-auto").checked,
+          auto_leave_type_id: v("#fa-auto-type") ? Number(v("#fa-auto-type")) : null,
           ivr: v("#fa-ivr") || null,
           ai: v("#fa-ai") || null,
         },
