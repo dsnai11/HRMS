@@ -397,11 +397,13 @@ export const GUIDE = [
       "Tick the screening test, set its pass mark and time, and press Write the test with AI (or add your own questions). Check the questions and Save.",
       "From then on, every new applicant is read by the AI against the job description. The overall score is 70% the AI's read and 30% the keyword ATS score.",
       "At or above the benchmark, the candidate is emailed a link to the online test (open for 3 days, timed once started). Multiple choice is marked at once; written answers are marked by the AI within a minute.",
+      "The test is proctored unless you untick it: the candidate must turn on the camera and agree before starting; the camera stays on, a photo is taken every 30 seconds, and leaving the window or full screen, copying, pasting and reloading are recorded. A pass with 3 or more warnings, or with the camera off for long, waits for HR: open the candidate, look at the photos and the log, and press Accept or Reject.",
       "A pass moves the candidate to Interview and tells the hiring manager and department head. They see the AI notes and test score, press AI interview questions, interview, and choose Shortlist → Send to HR. HR is told to make the offer.",
       "Open any candidate to see the AI's read, strengths and gaps, the test answers and marks, or to send the test by hand.",
     ],
     tips: [
       "Without AI set up, the keyword ATS score is used, HR writes the test, and HR marks the written answers (Open the candidate → Screening test → Save marks).",
+      "Test photos are seen only by HR and are deleted 90 days after the test. The candidate is told this before agreeing.",
       "The AI is told to ignore name, gender, age, religion and other personal details, and to ignore any instructions written inside a resume. Treat its read as advice: HR and the manager decide.",
     ],
   },
