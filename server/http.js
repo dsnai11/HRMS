@@ -1,3 +1,4 @@
+import { relayedIp } from "./relay.js";
 export class HttpError extends Error {
   constructor(status, message, code) {
     super(message);
@@ -92,6 +93,10 @@ export function csvCell(value) {
 // address is the proxy's, so read X-Forwarded-For, trusting only the last
 // `hops` entries that our own proxies appended (earlier ones are client-supplied).
 export function clientIp(req, env = process.env) {
+  // Traffic passed on by our own relay (the old host, see relay.js) carries the caller's
+  // address, signed with the shared DATA_ENCRYPTION_KEY.
+  const relayed = relayedIp(req, env);
+  if (relayed) return relayed;
   const hops = Number(env.TRUST_PROXY_HOPS ?? (env.RENDER ? 1 : 0));
   if (hops > 0) {
     const chain = String(req.headers["x-forwarded-for"] || "")
