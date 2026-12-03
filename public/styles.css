@@ -5261,3 +5261,14 @@ td.pick input {
 .ai-kit li { margin: 0 0 0.6rem; }
 .ai-kit small { display: block; color: var(--muted, #5c6b7a); }
 dialog.wide { width: min(920px, 96vw); }
+
+/* Proctored screening test: camera check, the live self-view, and the camera-off cover */
+.cam-check { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin: 1rem 0; }
+.cam-preview { width: 240px; height: 180px; background: #111; border-radius: 10px; object-fit: cover; transform: scaleX(-1); }
+.cam-live { position: fixed; right: 12px; bottom: 12px; width: 160px; height: 120px; background: #111; border-radius: 10px; object-fit: cover; transform: scaleX(-1); z-index: 20; box-shadow: 0 4px 16px rgb(0 0 0 / 30%); }
+.cam-off { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; background: rgb(0 0 0 / 75%); padding: 1rem; }
+.cam-off[hidden] { display: none; }
+.test-photos { display: flex; flex-wrap: wrap; gap: 6px; margin: 0.5rem 0; }
+.test-photos img { width: 120px; height: 90px; object-fit: cover; border-radius: 6px; }
+.proctor-log { margin: 0.25rem 0 0.5rem; padding-left: 1.2rem; }
+.proctor-log .warn { color: #b42318; }

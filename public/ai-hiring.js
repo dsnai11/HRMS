@@ -8,6 +8,7 @@ const PIPELINE = {
   test_sent: "Screening test sent",
   test_expired: "Test not taken in time",
   test_failed: "Did not pass the test",
+  proctor_review: "Passed the test: proctoring needs HR's check",
   manager: "With the hiring manager",
   hr: "Shortlisted by the manager: make the offer",
 };
@@ -82,6 +83,7 @@ async function automationDialog(openingId) {
     ${input("min_score", "ATS benchmark (%)", a.min_score || 60, 'type="number" min="0" max="100" required')}
     <label>Below the benchmark<select name="below_action"><option value="hold" ${a.below_action === "hold" ? "selected" : ""}>Keep for HR to look at</option><option value="reject" ${a.below_action === "reject" ? "selected" : ""}>Turn down (polite email)</option></select></label>
     <label class="check full"><input type="checkbox" name="test_enabled" ${a.test_enabled ? "checked" : ""}> Send an online screening test to those above the benchmark</label>
+    <label class="check full"><input type="checkbox" name="test_proctored" ${a.test_proctored ? "checked" : ""}> Proctored: camera on for the whole test, a photo every 30 seconds, and tab switches, leaving full screen and copy/paste recorded. A pass with 3 or more warnings waits for HR before going to the manager.</label>
     ${input("test_pass", "Test pass mark (%)", a.test_pass, 'type="number" min="1" max="100"')}${input("test_minutes", "Time for the test (minutes)", a.test_minutes, 'type="number" min="5" max="120"')}
     <div class="full"><h3>Test questions <small class="muted" id="test-by">${a.questions.length ? `${a.questions.length} questions${testBy === "ai" ? ", written by AI" : ""}` : a.ai.ready ? "None yet: the AI writes them from the job description when the first test goes out, or now with the button below." : "None yet: add some, or set up AI to write them."}</small></h3><div id="test-rows">${a.questions.map(testRow).join("")}</div>
     <div class="actions">${a.ai.ready ? '<button type="button" class="secondary" id="ai-test">✨ Write the test with AI</button>' : ""}<button type="button" class="ghost" id="add-mcq">Add multiple choice</button><button type="button" class="ghost" id="add-short">Add written question</button></div><p class="muted"><small>Multiple choice is marked at once (1 mark each). Written answers are marked 0–3 ${a.ai.ready ? "by the AI" : "by HR"} against the guide you write.</small></p></div>
@@ -94,6 +96,7 @@ async function automationDialog(openingId) {
           min_score: Number(f.min_score),
           below_action: f.below_action,
           test_enabled: "test_enabled" in f,
+          test_proctored: "test_proctored" in f,
           test_pass: Number(f.test_pass),
           test_minutes: Number(f.test_minutes),
           questions: readTest(document.querySelector("dialog")),
@@ -136,10 +139,21 @@ function aiSummaryHtml(s, score) {
   if (!s) return "";
   return `<div class="ai-box"><div class="ats-head"><span class="ats-score ${scoreClass(score ?? s.score)}">${s.score}%</span><div><strong>AI read of the resume</strong> <span class="pill ${s.recommendation === "strong" ? "" : "neutral"}">${AI_REC[s.recommendation] || ""}</span><small>${esc(s.summary)}</small></div></div>${s.strengths.length ? `<p><strong>Strengths:</strong> ${s.strengths.map(esc).join("; ")}</p>` : ""}${s.gaps.length ? `<p><strong>Gaps:</strong> ${s.gaps.map(esc).join("; ")}</p>` : ""}</div>`;
 }
+function proctorHtml(t) {
+  if (!t.proctored) return "";
+  const warn = t.events.filter((e) => e.warning).length;
+  return `<div class="test-review"><p><strong>Proctoring</strong> · ${t.photos.length} photo${t.photos.length === 1 ? "" : "s"} · ${warn ? `<span class="pill neutral warn">${warn} warning${warn === 1 ? "" : "s"}</span>` : '<span class="pill">No warnings</span>'}${t.proctor_review === "pending" ? ' <span class="pill neutral warn">Needs your check</span>' : t.proctor_review ? ` <span class="pill neutral">Checked: ${t.proctor_review}</span>` : ""}</p>${
+    t.photos.length ? `<div class="test-photos">${t.photos.map((p) => `<img src="/api/admin/test-photos/${p.id}" alt="Photo at ${esc(new Date(p.taken_at).toLocaleTimeString("en-IN"))}" title="${esc(new Date(p.taken_at).toLocaleTimeString("en-IN"))}" loading="lazy">`).join("")}</div>` : ""
+  }${t.events.length ? `<ul class="proctor-log">${t.events.map((e) => `<li class="${e.warning ? "warn" : ""}">${esc(new Date(e.at).toLocaleTimeString("en-IN"))} · ${esc(e.label)}</li>`).join("")}</ul>` : ""}${
+    t.proctor_review === "pending"
+      ? `<div class="actions"><button data-proctor="${t.id}" data-decision="accept">Accept the test: send to the manager</button><button class="ghost" data-proctor="${t.id}" data-decision="reject">Reject</button></div>`
+      : ""
+  }</div>`;
+}
 function testHtml(t) {
   const head = `<strong>Screening test</strong> · ${t.status === "marked" ? `${t.score}% <span class="pill ${t.passed ? "" : "neutral warn"}">${t.passed ? "Passed" : "Not passed"}</span> (pass ${t.pass_mark}%, marked by ${esc({ ai: "AI", hr: "HR", auto: "system" }[t.marked_by] || t.marked_by || "")})` : esc({ sent: "sent, not started", started: "in progress", submitted: "submitted, waiting to be marked", expired: "expired" }[t.status] || t.status)}`;
-  if (!["submitted", "marked"].includes(t.status)) return `<div class="activity">${head}</div>`;
-  return `<details class="activity"><summary>${head}</summary>${t.items
+  if (!["submitted", "marked"].includes(t.status)) return `<div class="activity">${head}${t.status === "started" ? proctorHtml(t) : ""}</div>`;
+  return `<details class="activity" ${t.proctor_review === "pending" ? "open" : ""}><summary>${head}</summary>${proctorHtml(t)}${t.items
     .map(
       (q, i) =>
         `<div class="test-review"><p><strong>${i + 1}. ${esc(q.text)}</strong></p>${
@@ -175,6 +189,23 @@ async function aiCandidatePanel(id, reopen) {
       notice(e.message, true);
     }
   });
+  box.querySelectorAll("[data-proctor]").forEach((b) =>
+    b.addEventListener("click", () =>
+      busy(b, async () => {
+        const accept = b.dataset.decision === "accept";
+        const note = prompt(accept ? "Why is the test fine? (optional note)" : "Why is it rejected? The candidate gets the polite rejection email.", "");
+        if (note === null) return;
+        try {
+          await api(`/admin/tests/${b.dataset.proctor}/proctor-decision`, { decision: b.dataset.decision, note });
+          notice(accept ? "Accepted: sent to the hiring manager." : "Rejected.");
+          await reopen();
+          render();
+        } catch (e) {
+          notice(e.message, true);
+        }
+      }),
+    ),
+  );
   box.querySelectorAll("[data-mark-test]").forEach((b) =>
     b.addEventListener("click", () =>
       busy(b, async () => {
