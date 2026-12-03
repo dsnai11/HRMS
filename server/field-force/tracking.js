@@ -9,6 +9,7 @@
 // moved less than `still_meters` (default 200 m), they get a nudge; if it happens again
 // before they move, their manager is told too. A logged customer visit pauses the check;
 // no location at all is reported as "no signal" (phone off, app closed, location off).
+import { sendStillWhatsapp } from "./channels.js";
 import { HttpError, integer, isoDate, optionalString } from "../http.js";
 import { distanceMeters } from "../geo.js";
 import { deviceFromHeaders } from "../devices.js";
@@ -108,7 +109,7 @@ export async function runTracking(app) {
     // Punched-in field staff who agreed (or whose tracker uploads points), in shift long enough.
     const people = await db
       .prepare(
-        `SELECT u.id,u.name,u.manager_id,sh.in_at FROM ff_staff f JOIN users u ON u.id=f.user_id JOIN shifts sh ON sh.user_id=u.id AND sh.out_at IS NULL
+        `SELECT u.id,u.name,u.phone,u.manager_id,sh.in_at FROM ff_staff f JOIN users u ON u.id=f.user_id JOIN shifts sh ON sh.user_id=u.id AND sh.out_at IS NULL
          WHERE u.company_id=? AND u.active=1 AND sh.in_at<=?
            AND (EXISTS (SELECT 1 FROM ff_consents c WHERE c.user_id=u.id AND c.withdrawn_at IS NULL AND c.version=?)
                 OR EXISTS (SELECT 1 FROM ff_pings p WHERE p.user_id=u.id AND p.day=? AND p.source='tracker'))`,
@@ -148,6 +149,7 @@ export async function runTracking(app) {
             : "Keep the app open in the background with location on, so your visits are recorded.",
         link: "myattendance",
       });
+      if (kind === "no_movement") await sendStillWhatsapp(app, { companyId, day, person: p, hours });
       if (level === "manager" && p.manager_id)
         await app.notify([p.manager_id], {
           companyId,

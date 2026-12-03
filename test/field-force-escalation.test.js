@@ -142,6 +142,30 @@ test("Field Force escalation: WhatsApp messages and buttons, IVR and AI calls, p
   assert.equal(raviDay.reason_via, "whatsapp");
   assert.equal(day.counts.reason, 1, "the stranger's tap was ignored");
 
+  // WhatsApp receipts: delivered, then read, on Ravi's morning message; a failure on another.
+  const receipt = async (statuses) => {
+    const raw = JSON.stringify({ entry: [{ changes: [{ value: { metadata: { phone_number_id: "555000" }, statuses } }] }] });
+    await fetch(`${base}/whatsapp/webhook`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Hub-Signature-256": `sha256=${createHmac("sha256", "app-secret").update(raw).digest("hex")}` },
+      body: raw,
+    });
+  };
+  const raviNudge = await db.prepare("SELECT external_id FROM ff_contacts WHERE user_id=? AND step='nudge'").get(ravi);
+  const ts = String(Math.floor(IST("2026-11-09T08:31:00") / 1000));
+  await receipt([{ id: raviNudge.external_id, status: "delivered", timestamp: ts }]);
+  await receipt([{ id: raviNudge.external_id, status: "read", timestamp: String(Number(ts) + 60) }]);
+  const seen = await db.prepare("SELECT delivered_at,read_at,status FROM ff_contacts WHERE external_id=?").get(raviNudge.external_id);
+  assert.equal(seen.delivered_at, new Date(IST("2026-11-09T08:31:00")).toISOString());
+  assert.equal(seen.read_at, new Date(IST("2026-11-09T08:32:00")).toISOString());
+  assert.equal(seen.status, "sent");
+  const other = await db.prepare("SELECT external_id FROM ff_contacts WHERE user_id=? AND step='nudge'").get(sita);
+  await receipt([{ id: other.external_id, status: "failed", errors: [{ title: "Not a WhatsApp number" }] }]);
+  assert.deepEqual(
+    { ...(await db.prepare("SELECT status,detail FROM ff_contacts WHERE external_id=?").get(other.external_id)) },
+    { status: "failed", detail: "Not a WhatsApp number" },
+  );
+
   // 10:30: IVR calls to everyone still without a reason; Ravi is not called, Noor cannot be.
   await at("2026-11-09T10:30:00");
   assert.deepEqual(sent.calls.map((c) => c.to).sort(), ["+919876500001", "+919876500002", "+919876500003"]);

@@ -844,4 +844,25 @@ export const GUIDE = [
     ],
     tips: ["Each skip and the acknowledgement are kept in the Activity log."],
   },
+  {
+    id: "field-force-activation",
+    area: "Attendance",
+    title: "Field Force: morning activation, day plan and automatic leave",
+    who: "HR (employees.write to set up; attendance.read to view)",
+    keywords: "field force activation synoriq day plan todo to-do 9:30 12:30 auto leave automatic leave lwp whatsapp ivr ai call no movement dashboard log ro sro abm",
+    steps: [
+      "Field Force → Activation, bottom of the page: choose who is field staff (by person, or everyone with a designation such as RO, SRO or ABM-RO) and their team (Collection or Sales).",
+      "Morning messages card: tick “Send the morning messages and the report” and check the times (8:30 message, 10:00 reminder with reason, 12:30 report).",
+      "Day plan: tick it and set “Day plan due by” (9:30). Field staff then list the customers or markets they will visit on the app's Home screen; anyone late gets a reminder and the report names them.",
+      "Automatic leave: tick it and choose the leave type (Leave Without Pay is the usual choice), then Save. At 12:30 anyone not punched in and with no reason is marked on that leave.",
+      "Optional: WhatsApp (with delivered and read receipts and a no-movement alert), and IVR and AI call times, once those services are set up.",
+      "Every day the 12:30 report is emailed to HR with each manager in copy, and appears in the portal.",
+      "Dashboard and log card: choose a date range to see the counts by day, and download the full log (CSV) for audit.",
+    ],
+    tips: [
+      "Automatic leave is never marked for anyone who said they are on the way to a customer or market, gave any other reason, is on duty, or already has leave for part of the day.",
+      "If someone marked on leave punches in later that day, the leave is removed and the balance put back automatically. You can also cancel it from the usual leave screen.",
+      "Every automatic leave, removal and log download is kept in the Activity log.",
+    ],
+  },
 ];
