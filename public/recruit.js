@@ -237,7 +237,7 @@ async function openingDetailsDialog(id) {
   const o = (await api("/admin/openings")).find((x) => x.id === id);
   dialog(
     `Details · ${o.title}`,
-    `<label class="full">Job description (the ATS score compares resumes with this)<textarea name="description" rows="5" maxlength="4000">${esc(o.description || "")}</textarea></label>${input("qualifications", "Qualifications", o.qualifications || "", "maxlength=1000")}${input("location", "Location", o.location || "", "maxlength=120")}${input("min_experience_years", "Minimum experience (years)", o.min_experience_years ?? "", 'type="number" min="0" max="60" step="0.5"')}${input("closing_date", "Closing date", o.closing_date || "", 'type="date"')}${input("salary_min", "Pay from (₹ a year)", o.salary_min ?? "", 'type="number" min="0"')}${input("salary_max", "Pay up to (₹ a year)", o.salary_max ?? "", 'type="number" min="0"')}<label class="full">Skills needed, separated by commas<input name="skills" value="${esc(JSON.parse(o.skills || "[]").join(", "))}" maxlength="600"></label>${input("min_score", "Flag candidates below this match (%)", o.min_score, 'type="number" min="0" max="100"')}<label class="check"><input type="checkbox" name="published" ${o.published ? "checked" : ""} ${o.approval_status === "approved" ? "" : "disabled"}> Show on the careers page</label>`,
+    `<label class="full">Job description (the ATS score compares resumes with this)<textarea name="description" rows="5" maxlength="4000">${esc(o.description || "")}</textarea></label>${input("qualifications", "Qualifications", o.qualifications || "", "maxlength=1000")}${input("location", "Location", o.location || "", "maxlength=120")}${input("min_experience_years", "Minimum experience (years)", o.min_experience_years ?? "", 'type="number" min="0" max="60" step="0.5"')}${input("closing_date", "Closing date", o.closing_date || "", 'type="date"')}${input("salary_min", "Pay from (₹ a year)", o.salary_min ?? "", 'type="number" min="0"')}${input("salary_max", "Pay up to (₹ a year)", o.salary_max ?? "", 'type="number" min="0"')}<label class="full">Skills needed, separated by commas<input name="skills" value="${esc(JSON.parse(o.skills || "[]").join(", "))}" maxlength="600"></label>${input("min_score", "ATS benchmark (%): automation sends those at or above it to the test", o.min_score, 'type="number" min="0" max="100"')}<label class="check"><input type="checkbox" name="published" ${o.published ? "checked" : ""} ${o.approval_status === "approved" ? "" : "disabled"}> Show on the careers page</label>`,
     async (f) => {
       const num = (v) => (v === "" ? null : Number(v));
       await api(
@@ -258,7 +258,7 @@ async function openingDetailsDialog(id) {
       );
       notice("Saved. Candidates were re-scored against the job.");
     },
-  );
+  );  aiWriteButton(document.querySelector("dialog"), { title: o.title, department: o.department_name || "" });
 }
 
 // ---- hiring manager and department head: applicants for their openings ------------------------------
@@ -269,12 +269,12 @@ function teamApplicantsHtml(team) {
   const list = team.candidates.filter((c) => !filter || c.opening_id === Number(filter));
   const title = new Map(team.openings.map((o) => [o.id, o.title]));
   return `<div class="card"><div class="card-head"><div><h2>Applicants for my openings</h2><p class="muted">Openings where you are the hiring manager or the department head. Best ATS score first. Give HR your view; HR moves candidates through the stages.</p></div><label class="inline">Opening<select id="ta-opening"><option value="">All (${team.candidates.length})</option>${team.openings.map((o) => `<option value="${o.id}" ${String(o.id) === filter ? "selected" : ""}>${esc(o.title)} (${o.applicants})</option>`).join("")}</select></label></div>
-  <div class="ta-links">${team.openings.filter((o) => o.published && o.status === "open" && o.approval_status === "approved").map((o) => `<button class="ghost" data-ta-link="${o.id}" data-title="${esc(o.title)}">🔗 Apply link · ${esc(o.title)}</button>`).join("")}</div>${
+  <div class="ta-links">${team.openings.filter((o) => o.status === "open").map((o) => `<button class="ghost" data-ta-auto="${o.id}">⚙️ Automation · ${esc(o.title)}</button>`).join("")}${team.openings.filter((o) => o.published && o.status === "open" && o.approval_status === "approved").map((o) => `<button class="ghost" data-ta-link="${o.id}" data-title="${esc(o.title)}">🔗 Apply link · ${esc(o.title)}</button>`).join("")}</div>${
     list.length
       ? `<div class="table-wrap"><table><thead><tr><th>Candidate</th><th>Opening</th><th>ATS score</th><th>Stage</th><th>Your view</th><th></th></tr></thead><tbody>${list
           .map(
             (c) =>
-              `<tr><td><strong>${esc(c.name)}</strong><small>${[c.experience_years != null ? `${c.experience_years} yrs` : "", c.qualification || ""].filter(Boolean).map(esc).join(" · ")}</small></td><td>${esc(title.get(c.opening_id) || "")}<small>${esc(c.source || "")} · ${time(c.created_at)}</small></td><td>${c.match_score == null ? "—" : `<span class="ats-mini ${c.match_score >= 60 ? "good" : c.match_score >= 45 ? "mid" : "low"}">${c.match_score}%</span>`}</td><td>${stagePill(c.stage)}</td><td>${c.team_view ? `<span class="pill ${c.team_view === "shortlist" ? "" : "neutral"}">${TEAM_VIEW[c.team_view]}</span>` : '<small class="muted">Not given</small>'}</td><td><button class="ghost" data-ta-open="${c.id}">Open</button></td></tr>`,
+              `<tr><td><strong>${esc(c.name)}</strong><small>${[c.experience_years != null ? `${c.experience_years} yrs` : "", c.qualification || ""].filter(Boolean).map(esc).join(" · ")}</small></td><td>${esc(title.get(c.opening_id) || "")}<small>${esc(c.source || "")} · ${time(c.created_at)}</small></td><td>${c.ats == null ? "—" : `<span class="ats-mini ${c.ats >= 60 ? "good" : c.ats >= 45 ? "mid" : "low"}">${c.ats}%</span>`}${c.test_score != null ? `<small>Test ${c.test_score}%</small>` : ""}</td><td>${stagePill(c.stage)}</td><td>${c.team_view ? `<span class="pill ${c.team_view === "shortlist" ? "" : "neutral"}">${TEAM_VIEW[c.team_view]}</span>` : '<small class="muted">Not given</small>'}</td><td><button class="ghost" data-ta-open="${c.id}">Open</button></td></tr>`,
           )
           .join("")}</tbody></table></div>`
       : empty("No applicants yet", "Share the apply link; applications show here with their ATS score.")
@@ -287,18 +287,20 @@ function teamApplicantsWire(team) {
       teamApplicantsHtml.opening = sel.value;
       render();
     };
+  document.querySelectorAll("[data-ta-auto]").forEach((b) => (b.onclick = () => automationDialog(Number(b.dataset.taAuto))));
   document.querySelectorAll("[data-ta-link]").forEach((b) => (b.onclick = () => applyLinkDialog(Number(b.dataset.taLink), b.dataset.title)));
   document.querySelectorAll("[data-ta-open]").forEach((b) => {
     b.onclick = () => {
       const c = team.candidates.find((x) => x.id === Number(b.dataset.taOpen));
       viewDialog(
         c.name,
-        `<p class="muted">${esc(c.email || "")} ${esc(c.phone || "")} · ${stagePill(c.stage)}</p>${atsHtml(c.match_score, c.match_detail)}${c.skills.length ? `<p><strong>Skills:</strong> ${c.skills.map(esc).join(", ")}</p>` : ""}<p>${[c.expected_ctc ? `Expects ₹${Number(c.expected_ctc).toLocaleString("en-IN")} a year` : "", c.notice_days != null ? `${c.notice_days} days notice` : ""].filter(Boolean).join(" · ")}</p>${
+        `<p class="muted">${esc(c.email || "")} ${esc(c.phone || "")} · ${stagePill(c.stage)}</p>${atsHtml(c.match_score, c.match_detail)}${teamAiHtml(c)}${c.skills.length ? `<p><strong>Skills:</strong> ${c.skills.map(esc).join(", ")}</p>` : ""}<p>${[c.expected_ctc ? `Expects ₹${Number(c.expected_ctc).toLocaleString("en-IN")} a year` : "", c.notice_days != null ? `${c.notice_days} days notice` : ""].filter(Boolean).join(" · ")}</p>${
           c.screening.length
             ? `<h3>Screening answers</h3><div class="table-wrap"><table><tbody>${c.screening.map((q) => `<tr><td>${esc(q.question)}</td><td>${esc(String(q.answer ?? "—"))}${q.failed ? ' <span class="pill neutral warn">Knock-out</span>' : ""}</td></tr>`).join("")}</tbody></table></div>`
             : ""
         }${c.resume_id ? `<p><a class="button secondary" target="_blank" rel="noopener" href="/api/team-hiring/files/${c.resume_id}">View resume</a></p>` : ""}<h3>Your view</h3>${c.team_view ? `<p class="muted">Given: ${TEAM_VIEW[c.team_view]}${c.team_view_name ? ` by ${esc(c.team_view_name)}` : ""}${c.team_view_note ? ` · ${esc(c.team_view_note)}` : ""}</p>` : ""}<form id="ta-form" class="form-grid"><label>Your view<select name="view">${Object.entries(TEAM_VIEW).map(([k, v]) => `<option value="${k}" ${c.team_view === k ? "selected" : ""}>${v}</option>`).join("")}</select></label><label class="full">Note for HR<input name="note" maxlength="500" value="${esc(c.team_view_note || "")}" placeholder="Needed if not suitable"></label><p class="error-text full" id="ta-error" role="alert"></p><div class="actions full"><button type="submit">Send to HR</button></div></form>`,
       );
+      wireTeamAi(c);
       document.querySelector("dialog #ta-form").onsubmit = async (e) => {
         e.preventDefault();
         const f = Object.fromEntries(new FormData(e.target));
@@ -335,7 +337,7 @@ async function requisitionsPage(id) {
   document.querySelector("#new-req").onclick = async () => {
     dialog(
       "Raise a job requisition",
-      `${input("title", "Role", "", "required maxlength=100")}${input("positions", "Positions", 1, 'type="number" min="1" max="500"')}${sel("employment_type", "Employment type", Object.entries(EMPLOYMENT))}${input("min_experience_years", "Minimum experience (years)", "", 'type="number" min="0" step="0.5"')}${input("qualifications", "Qualifications", "", "maxlength=1000")}${input("salary_min", "Pay from (₹ a year)", "", 'type="number" min="0"')}${input("salary_max", "Pay up to (₹ a year)", "", 'type="number" min="0"')}<label class="full">Skills needed, separated by commas<input name="skills" maxlength="600"></label><label class="full">Why is this hire needed?<input name="justification" maxlength="1000" required></label>`,
+      `${input("title", "Role", "", "required maxlength=100")}${input("positions", "Positions", 1, 'type="number" min="1" max="500"')}${sel("employment_type", "Employment type", Object.entries(EMPLOYMENT))}${input("min_experience_years", "Minimum experience (years)", "", 'type="number" min="0" step="0.5"')}${input("qualifications", "Qualifications", "", "maxlength=1000")}${input("salary_min", "Pay from (₹ a year)", "", 'type="number" min="0"')}${input("salary_max", "Pay up to (₹ a year)", "", 'type="number" min="0"')}<label class="full">Job description (resumes are scored against this)<textarea name="description" rows="5" maxlength="4000"></textarea></label><label class="full">Skills needed, separated by commas<input name="skills" maxlength="600"></label><label class="full">Why is this hire needed?<input name="justification" maxlength="1000" required></label>`,
       async (f) => {
         const body = {
           title: f.title,
@@ -347,6 +349,7 @@ async function requisitionsPage(id) {
         for (const k of ["min_experience_years", "salary_min", "salary_max"])
           if (f[k] !== "") body[k] = Number(f[k]);
         if (f.qualifications) body.qualifications = f.qualifications;
+        if (f.description) body.description = f.description;
         const r = await api("/requisitions", body);
         notice(
           r.approval_status === "approved"
@@ -355,6 +358,7 @@ async function requisitionsPage(id) {
         );
       },
     );
+    aiWriteButton(document.querySelector("dialog"));
   };
 }
 

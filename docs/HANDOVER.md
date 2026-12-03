@@ -115,9 +115,16 @@ docs/                      OPERATIONS, PILOT, ROADMAP, COMPARISON, PROPOSAL-MATC
 | `RESEND_API_KEY` | not set | alternative email route over HTTPS (works on the free instance; needs a verified domain in Resend). If set, it is used instead of SMTP. |
 | `FCM_SERVICE_ACCOUNT` | not set | Android push (Firebase) |
 | `ANTHROPIC_API_KEY`, `BOT_MODEL` | not set (optional) | free-text answers in Ask Laxmi |
+| `AI_PROVIDER`, `AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY`, `AI_TIMEOUT_MS` | not set (optional) | AI in hiring: resume read, test writing and marking, interview questions, Write with AI. `AI_PROVIDER=local` with `AI_BASE_URL` (e.g. `https://<tunnel>/v1`) and `AI_MODEL` (e.g. `qwen2.5:7b`) uses a free model on an office PC running Ollama; `AI_PROVIDER=claude` uses `ANTHROPIC_API_KEY` (paid per use). Unset: hiring uses the keyword ATS score and HR-written tests. See "Free local AI" below. |
 | `S3_*` | recommended before full launch | file storage for selfies, photos, documents (`docs/LAUNCH-5000.md`) |
 | `AUM_FEED_URL`, `AUM_FEED_TOKEN` | not set | branch AUM from the loan system for salary-by-branch |
 | `FIELD_FORCE`, `WHATSAPP_*`, `SSO_*`, `FF_CALL_*` | optional | see `docs/OPERATIONS.md` and `server/field-force/README.md` |
+
+**Free local AI (for hiring).** Render's free server has no room to run a model, so the model runs on an office PC and the HRMS calls it:
+1. On a PC with 16 GB RAM (a graphics card helps; without one, expect 20–60 seconds per resume), install Ollama from ollama.com and run `ollama pull qwen2.5:7b`.
+2. Make it reachable from the internet over HTTPS with a tunnel, e.g. Cloudflare Tunnel (`cloudflared tunnel --url http://localhost:11434`), ideally behind Cloudflare Access or a key so others cannot use it.
+3. In Render → Environment set `AI_PROVIDER=local`, `AI_BASE_URL=https://<tunnel-address>/v1`, `AI_MODEL=qwen2.5:7b` (and `AI_API_KEY` if the tunnel needs one).
+4. The PC must stay on during office hours; when it is off, hiring falls back to the keyword score and tries the AI again later (3 tries per resume).
 
 The phone app's server address is the GitHub Actions variable `EXPO_PUBLIC_API_URL`. `.env.example` lists every variable with comments. Secrets are never committed.
 
@@ -137,6 +144,7 @@ The phone app's server address is the GitHub Actions variable `EXPO_PUBLIC_API_U
 - **Attendance:** geofenced phone punch with device binding and anti-spoofing, optional selfie and fingerprint/face check, shift rules and rosters, regularization (with clock picker), OD and Multiple OD, overtime, biometric CSV import, muster, punch map, daily team attendance mail to supervisors, **mail after 3 working days with no punch**.
 - **Leave:** company types (PL 1, CL 1, SL ½ a month; PL carries forward to 30), half days, holidays and optional holidays, comp-off, notice-period rules, team calendar, delegation.
 - **Payroll:** structure, runs, PF/ESI/PT/TDS/LWF, declarations, loans, claims, bonus, gratuity, full and final, bank advice, payslips, Form 16 bulk upload by PAN, **salary shared across branches by AUM**.
+- **AI hiring automation** (branch `claude/ai-hiring`): per-job ATS benchmark set by HR or the hiring manager; AI read of every resume (local model or Claude); online timed screening test written and marked by AI; pass → Interview with the manager, who gets AI interview questions; manager's Shortlist → HR makes the offer. Write with AI for job descriptions. Job distribution: Google Jobs data, XML feed for Indeed and others, LinkedIn/WhatsApp share, and a connector for paid board APIs (LinkedIn/Naukri need the company's partner accounts).
 - **Hiring:** requisitions, **one public apply link per opening** (careers page), resume upload and screening questions, **ATS score against the job description** (skills, experience, JD key words, qualification level, screening) with reasons, **hiring manager and department head see applicants** and send HR Shortlist / Hold / Not suitable, interviews, credit checks, offers (letter emailed as PDF), **ex-employee check with hold/accept/reject**, joining portal, onboarding, probation.
 - **Exit:** resignation flow, clearance, settlement, letters emailed to personal email, **move a leaving manager's team**, **final settlement mail after N days (default 45)**, **private ex-employee documents link** with HR-chosen documents.
 - **People:** employee master, designations with allowed grades (import from sheet), custom roles, profile photos, directory, **org chart as a tree** (colour by department, zoom, drag, HOD view, team CSV), 360° profile, career changes with **letters auto-mailed**, **transfer acknowledgement popup** (two skips, then must acknowledge), activity log by employee code, new temporary passwords for many people.

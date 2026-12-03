@@ -1,5 +1,6 @@
 import { HttpError, integer, oneOf, optionalString } from "../http.js";
 import { staffWith } from "../scope.js";
+import { effectiveScore } from "../hiring-ai.js";
 
 // The hiring manager and the department head see who applied for their openings, with the
 // ATS score, screening answers and resume, and tell HR what they think. HR still moves the
@@ -53,6 +54,9 @@ export function registerHiringTeam(router, app) {
       .prepare(
         `SELECT c.id,c.opening_id,c.name,c.email,c.phone,c.stage,c.source,c.match_score,c.match_detail,c.experience_years,c.qualification,
            c.skills,c.screening,c.expected_ctc,c.notice_days,c.created_at,c.team_view,c.team_view_note,c.team_view_at,v.name team_view_name,
+           c.ai_score,c.ai_summary,c.pipeline,
+           (SELECT t.score FROM candidate_tests t WHERE t.candidate_id=c.id AND t.status='marked' ORDER BY t.id DESC LIMIT 1) test_score,
+           (SELECT t.pass_mark FROM candidate_tests t WHERE t.candidate_id=c.id AND t.status='marked' ORDER BY t.id DESC LIMIT 1) test_pass,
            (SELECT f.id FROM candidate_files f WHERE f.candidate_id=c.id AND f.kind='resume' ORDER BY f.id DESC LIMIT 1) resume_id
          FROM candidates c LEFT JOIN users v ON v.id=c.team_view_by
          WHERE c.opening_id IN (${ids.map(() => "?").join(",")})
@@ -70,6 +74,8 @@ export function registerHiringTeam(router, app) {
           ...r,
           skills: JSON.parse(r.skills || "[]"),
           match_detail: JSON.parse(r.match_detail || "null"),
+          ai_summary: JSON.parse(r.ai_summary || "null"),
+          ats: effectiveScore(r),
           screening: s?.answers
             ? (questions.get(r.opening_id) || []).map((q) => ({ question: q.text, answer: s.answers[q.id] ?? null, failed: (s.failed || []).includes(q.text) }))
             : [],
@@ -106,12 +112,15 @@ export function registerHiringTeam(router, app) {
       .prepare("INSERT INTO candidate_events(candidate_id,kind,detail,actor_id,created_at) VALUES(?,?,?,?,?)")
       .run(c.id, "note", `${user.name}: ${TEAM_VIEWS[view]}${note ? ` (${note})` : ""}`.slice(0, 500), user.id, at);
     await audit("candidate_team_view", { id: c.id, view });
+    // Shortlisted after the interview: the candidate goes to HR for the offer and onboarding.
+    const toHr = view === "shortlist" && c.stage === "interview";
+    if (toHr) await db.prepare("UPDATE candidates SET pipeline='hr',pipeline_at=? WHERE id=?").run(at, c.id);
     const hr = (await staffWith(db, user.company_id, ["recruitment.manage"], user.id)).map((r) => r.id);
     if (hr.length)
       await app.notify(hr, {
         companyId: user.company_id,
         kind: "hiring",
-        title: `${user.name}: ${TEAM_VIEWS[view]} · ${c.name}`,
+        title: toHr ? `${user.name} shortlisted ${c.name} after the interview: please make the offer` : `${user.name}: ${TEAM_VIEWS[view]} · ${c.name}`,
         body: note,
         link: "hiring",
       });
