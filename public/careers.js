@@ -65,6 +65,45 @@ async function tracker(token) {
   }
 }
 
+// Share a job on LinkedIn or WhatsApp (opens their own share screen; nothing is posted for you).
+const jobLink = (companyId, j) => `${location.origin}/careers.html?c=${encodeURIComponent(companyId)}&job=${j.id}`;
+function shareLinks(companyId, j) {
+  const url = encodeURIComponent(jobLink(companyId, j));
+  const text = encodeURIComponent(`We are hiring: ${j.title}. Apply here: `);
+  return `<a class="button ghost" target="_blank" rel="noopener noreferrer" href="https://www.linkedin.com/sharing/share-offsite/?url=${url}">Share on LinkedIn</a> <a class="button ghost" target="_blank" rel="noopener noreferrer" href="https://wa.me/?text=${text}${url}">Share on WhatsApp</a>`;
+}
+// Google for Jobs: each open job is described in schema.org JobPosting data, so Google can
+// show it in job searches for free (it reads this when it crawls the careers page).
+function jobPostingData(company, companyId, list) {
+  document.querySelectorAll('script[data-jobposting]').forEach((s) => s.remove());
+  const TYPES = { full_time: "FULL_TIME", part_time: "PART_TIME", contract: "CONTRACTOR", intern: "INTERN", consultant: "CONTRACTOR" };
+  for (const j of list) {
+    const data = {
+      "@context": "https://schema.org/",
+      "@type": "JobPosting",
+      title: j.title,
+      description: [j.description, j.qualifications ? `Qualifications: ${j.qualifications}` : "", j.skills.length ? `Skills: ${j.skills.join(", ")}` : ""].filter(Boolean).join("\n\n") || j.title,
+      datePosted: (j.created_at || "").slice(0, 10) || undefined,
+      validThrough: j.closing_date ? `${j.closing_date}T23:59:59+05:30` : undefined,
+      employmentType: TYPES[j.employment_type] || "FULL_TIME",
+      identifier: { "@type": "PropertyValue", name: company, value: `J${j.id}` },
+      hiringOrganization: { "@type": "Organization", name: company, sameAs: location.origin, logo: `${location.origin}/brand/logo.png` },
+      jobLocation: { "@type": "Place", address: { "@type": "PostalAddress", addressLocality: j.location || j.branch_name || "", addressCountry: "IN" } },
+      ...(j.min_experience_years ? { experienceRequirements: { "@type": "OccupationalExperienceRequirements", monthsOfExperience: Math.round(j.min_experience_years * 12) } } : {}),
+      ...(j.salary_min || j.salary_max
+        ? { baseSalary: { "@type": "MonetaryAmount", currency: "INR", value: { "@type": "QuantitativeValue", ...(j.salary_min ? { minValue: j.salary_min } : {}), ...(j.salary_max ? { maxValue: j.salary_max } : {}), unitText: "YEAR" } } }
+        : {}),
+      directApply: true,
+      url: jobLink(companyId, j),
+    };
+    const s = document.createElement("script");
+    s.type = "application/ld+json";
+    s.dataset.jobposting = "";
+    s.textContent = JSON.stringify(data);
+    document.head.append(s);
+  }
+}
+
 async function jobs(companyId) {
   let data;
   try {
@@ -81,7 +120,7 @@ async function jobs(companyId) {
     .map(
       (
         j,
-      ) => `<div class="card" id="job-${j.id}"><h2>${esc(j.title)}</h2><p class="muted">${[j.department_name, j.location || j.branch_name, TYPE[j.employment_type], j.positions > 1 ? `${j.positions} positions` : null, j.closing_date ? `apply by ${fmt(j.closing_date)}` : null].filter(Boolean).map(esc).join(" · ")}</p>${j.description ? `<p class="prewrap">${esc(j.description)}</p>` : ""}${j.qualifications ? `<p><strong>Qualifications:</strong> ${esc(j.qualifications)}</p>` : ""}${j.min_experience_years ? `<p><strong>Experience:</strong> ${j.min_experience_years}+ years</p>` : ""}${j.skills.length ? `<p><strong>Skills:</strong> ${j.skills.map(esc).join(", ")}</p>` : ""}<div class="actions"><button data-apply="${j.id}">Apply</button></div><form class="apply-form" id="form-${j.id}" hidden><div class="form-grid">
+      ) => `<div class="card" id="job-${j.id}"><h2>${esc(j.title)}</h2><p class="muted">${[j.department_name, j.location || j.branch_name, TYPE[j.employment_type], j.positions > 1 ? `${j.positions} positions` : null, j.closing_date ? `apply by ${fmt(j.closing_date)}` : null].filter(Boolean).map(esc).join(" · ")}</p>${j.description ? `<p class="prewrap">${esc(j.description)}</p>` : ""}${j.qualifications ? `<p><strong>Qualifications:</strong> ${esc(j.qualifications)}</p>` : ""}${j.min_experience_years ? `<p><strong>Experience:</strong> ${j.min_experience_years}+ years</p>` : ""}${j.skills.length ? `<p><strong>Skills:</strong> ${j.skills.map(esc).join(", ")}</p>` : ""}<div class="actions"><button data-apply="${j.id}">Apply</button> ${shareLinks(companyId, j)}</div><form class="apply-form" id="form-${j.id}" hidden><div class="form-grid">
     <label>Full name<input name="name" required maxlength="100" autocomplete="name"></label>
     <label>Email<input name="email" type="email" required maxlength="254" autocomplete="email"></label>
     <label>Mobile<input name="phone" required maxlength="20" inputmode="tel" autocomplete="tel"></label>
@@ -111,6 +150,7 @@ async function jobs(companyId) {
   box
     .querySelectorAll("[data-apply]")
     .forEach((b) => (b.onclick = () => open(b.dataset.apply)));
+  jobPostingData(data.company, companyId, list);
   if (want && list.some((j) => j.id === want)) open(want);
   box.querySelectorAll(".apply-form").forEach((form) => {
     const id = Number(form.id.replace("form-", ""));

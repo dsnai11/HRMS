@@ -43,6 +43,7 @@ import { registerFeedbackRounds } from "./routes/feedback-rounds.js";
 import { registerForm16 } from "./routes/form16.js";
 import { registerBulkDocuments } from "./routes/bulk-documents.js";
 import { registerTrainingMedia } from "./routes/training-media.js";
+import { registerAiHiring, scheduleHiringPipeline } from "./routes/ai-hiring.js";
 import { registerEmployeeDetails } from "./routes/employee-details.js";
 import { registerGallery } from "./routes/gallery.js";
 import { registerDownloadLinks } from "./routes/download-links.js";
@@ -76,6 +77,7 @@ import {
 } from "./scheduled-reports.js";
 import { scheduleRetention } from "./retention.js";
 import { createBlobStore } from "./blob-store.js";
+import { createAi } from "./ai.js";
 import {
   registerLearning,
   scheduleLearningReminders,
@@ -140,6 +142,7 @@ const STATIC = {
   "/certificate-view.js": ["certificate-view.js", "text/javascript"],
   "/salary-allocation.js": ["salary-allocation.js", "text/javascript"],
   "/branding.js": ["branding.js", "text/javascript"],
+  "/ai-hiring.js": ["ai-hiring.js", "text/javascript"],
   "/theme.js": ["theme.js", "text/javascript"],
   "/vendor/leaflet.js": ["../node_modules/leaflet/dist/leaflet.js", "text/javascript"],
   "/vendor/leaflet.css": ["../node_modules/leaflet/dist/leaflet.css", "text/css"],
@@ -147,6 +150,8 @@ const STATIC = {
   "/join.js": ["join.js", "text/javascript"],
   "/careers.html": ["careers.html", "text/html"],
   "/careers.js": ["careers.js", "text/javascript"],
+  "/test.html": ["test.html", "text/html"],
+  "/test.js": ["test.js", "text/javascript"],
   "/agency.html": ["agency.html", "text/html"],
   "/agency.js": ["agency.js", "text/javascript"],
   "/letter.html": ["letter.html", "text/html"],
@@ -191,6 +196,7 @@ export function createApp({
   policy = loadPolicy(),
   clock = Date.now,
   blobs = null,
+  ai = null,
 } = {}) {
   if (!db) throw new Error("createApp requires a database.");
   const formatter = new Intl.DateTimeFormat("en-CA", {
@@ -246,6 +252,7 @@ export function createApp({
   app.botLlm = createLlm();
   app.push = createPush(app);
   app.blobs = blobs ?? createBlobStore();
+  app.ai = ai ?? createAi();
   const writeAudit = app.audit;
   app.audit = async (
     actor,
@@ -293,6 +300,7 @@ export function createApp({
     registerPreboarding,
     registerProbation,
     registerTrainingMedia,
+    registerAiHiring,
     registerLearning,
     registerExit,
     registerAlumni,
@@ -562,6 +570,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   scheduleApprovalReminders(app);
   scheduleStaleShiftClose(app);
   scheduleMailboxes(app);
+  scheduleHiringPipeline(app);
   app.notify.resumeQueue().catch((e) => console.error("Mail queue:", e.message));
   scheduleReports(app);
   scheduleLearningReminders(app);

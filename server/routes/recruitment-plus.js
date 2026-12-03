@@ -56,6 +56,11 @@ export const DEFAULT_TEMPLATES = {
     subject: "Welcome to {{company}}",
     body: "Dear {{name}},\n\nWelcome to {{company}}. We are delighted to have you join us on {{joining_date}}.\n\nYour login for the HR portal:\nAddress: {{login_url}}\nEmail: {{email}}\nTemporary password: {{password}}\nYou will be asked to choose a new password the first time you sign in.\n\nReporting manager: {{manager}} ({{manager_email}})\nOnboarding buddy: {{buddy}}\nWorkstation: {{workstation}}\n\nWe look forward to seeing you.\n\n{{company}}",
   },
+  screening_test: {
+    label: "Online screening test",
+    subject: "Next step for {{position}}: a short online test",
+    body: "Dear {{name}},\n\nThank you for applying for {{position}} at {{company}}. Your profile has been shortlisted for the next step: a short online screening test.\n\n{{details}}\n\nStart the test here when you are ready (please use a computer or phone with a steady connection and finish in one sitting):\n{{link}}\n\nAll the best.\n\n{{company}}",
+  },
   offer_sent: {
     label: "Offer sent",
     subject: "Your offer from {{company}}",
@@ -556,7 +561,7 @@ export function registerRecruitmentPlus(router, app) {
   const jobsOf = (companyId) =>
     db
       .prepare(
-        `SELECT o.id,o.title,o.positions,o.employment_type,o.description,o.qualifications,o.min_experience_years,o.location,o.closing_date,o.skills,o.screening,
+        `SELECT o.id,o.title,o.positions,o.employment_type,o.description,o.qualifications,o.min_experience_years,o.location,o.closing_date,o.skills,o.screening,o.created_at,o.salary_min,o.salary_max,
            d.name department_name,b.name branch_name
          FROM job_openings o LEFT JOIN departments d ON d.id=o.department_id LEFT JOIN branches b ON b.id=o.branch_id
          WHERE o.company_id=? AND o.published=1 AND o.approval_status='approved' AND o.status='open'
