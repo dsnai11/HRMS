@@ -142,7 +142,7 @@ test("automation: AI score + benchmark, test by email, AI marking, manager inter
   const got = await call(`/hiring/openings/${jobId}/automation`, undefined, boss.token);
   assert.equal(got.status, 200);
   assert.equal(got.data.ai.ready, true);
-  const saved = await call(`/hiring/openings/${jobId}/automation`, { auto_pipeline: true, min_score: 60, below_action: "reject", test_enabled: true, test_proctored: false, test_pass: 60, test_minutes: 20 }, boss.token, "PUT");
+  const saved = await call(`/hiring/openings/${jobId}/automation`, { auto_pipeline: true, min_score: 60, below_action: "reject", test_enabled: true, test_proctored: false, test_booking: false, test_pass: 60, test_minutes: 20 }, boss.token, "PUT");
   assert.equal(saved.status, 200, JSON.stringify(saved.data));
 
   const good = await apply(jobId, "Asha Rao", "Accounts executive, 3 years of Tally ERP, GST filing and TDS returns.");
@@ -220,7 +220,7 @@ test("without AI: keyword score routes, HR marks written answers, hold below the
       min_score: 40,
       below_action: "hold",
       test_enabled: true,
-      test_proctored: false,
+      test_proctored: false, test_booking: false,
       test_pass: 50,
       test_minutes: 10,
       questions: [
@@ -341,7 +341,7 @@ test("proctored test: consent and camera to start, photos and warnings, a flagge
   assert.equal(auto.data.test_proctored, 1, "proctored by default");
   await call(
     `/hiring/openings/${jobId}/automation`,
-    { auto_pipeline: true, min_score: 40, test_enabled: true, test_proctored: true, test_pass: 50, test_minutes: 10, questions: [{ type: "mcq", text: "GST?", options: ["Tax", "Bank"], correct: 0 }] },
+    { auto_pipeline: true, min_score: 40, test_enabled: true, test_proctored: true, test_booking: false, test_pass: 50, test_minutes: 10, questions: [{ type: "mcq", text: "GST?", options: ["Tax", "Bank"], correct: 0 }] },
     admin,
     "PUT",
   );
@@ -403,4 +403,71 @@ test("proctored test: consent and camera to start, photos and warnings, a flagge
   tick(91 * 86400000);
   await runHiringPipeline(app);
   assert.equal(Number((await db.prepare("SELECT COUNT(*) n FROM candidate_test_snaps").get()).n), 0);
+});
+
+test("booking a time: the link asks for a time, opens only then, reminds, and expires if missed", async (t) => {
+  process.env.DATA_ENCRYPTION_KEY ||= Buffer.alloc(32, 7).toString("base64");
+  const { app, call, admin, job, apply, cand, mails, tick } = await world(t); // 1 Dec 2026, 10:00 India time
+  const jobId = await job();
+  await call(
+    `/hiring/openings/${jobId}/automation`,
+    { auto_pipeline: true, min_score: 40, test_enabled: true, test_proctored: false, test_booking: true, slot_days: 2, slot_from: 10, slot_to: 12, test_pass: 50, test_minutes: 10, questions: [{ type: "mcq", text: "GST?", options: ["Tax", "Bank"], correct: 0 }] },
+    admin,
+    "PUT",
+  );
+  assert.equal((await call(`/hiring/openings/${jobId}/automation`, { min_score: 40, slot_from: 12, slot_to: 12 }, admin, "PUT")).status, 400);
+  const id = await apply(jobId, "Asha Rao", "Tally, GST filing, TDS returns, bank reconciliation, accounts executive.");
+  const late = await apply(jobId, "Sita Devi", "Tally GST TDS bank reconciliation accounts executive.");
+  await runHiringPipeline(app);
+  const mailOf = (who, re) => mails.filter((m) => m[1] === who && re.test(m[3]));
+  const first = mailOf("asha@mail.test", /test\.html/)[0][3];
+  assert.match(first, /choose a time/);
+  const tok = first.match(/t=([\w-]+)/)[1];
+
+  // Times: from an hour from now (11:00 today) to 11:30 on the last day; 10:00-12:00 India time, every 30 minutes.
+  const info = (await call(`/careers/test/${tok}`)).data;
+  assert.equal(info.booking, true);
+  assert.equal(info.slot_at, null);
+  assert.deepEqual(info.slots.map((s) => s.at), [
+    "2026-12-01T05:30:00.000Z", "2026-12-01T06:00:00.000Z",
+    "2026-12-02T04:30:00.000Z", "2026-12-02T05:00:00.000Z", "2026-12-02T05:30:00.000Z", "2026-12-02T06:00:00.000Z",
+    "2026-12-03T04:30:00.000Z", "2026-12-03T05:00:00.000Z", "2026-12-03T05:30:00.000Z", "2026-12-03T06:00:00.000Z",
+  ]);
+  assert.match(info.slots[2].time, /10:00/);
+  // Cannot start before booking, or book a time not offered.
+  assert.equal((await call(`/careers/test/${tok}/start`, {})).status, 409);
+  assert.equal((await call(`/careers/test/${tok}/book`, { slot: "2026-12-02T04:45:00.000Z" })).status, 400);
+  const booked = await call(`/careers/test/${tok}/book`, { slot: "2026-12-02T04:30:00.000Z" }); // 2 Dec, 10:00 am
+  assert.equal(booked.status, 200, JSON.stringify(booked.data));
+  assert.match(booked.data.slot_text, /2 December/);
+  assert.equal(booked.data.opens_in, 23 * 3600 + 55 * 60);
+  assert.match(mailOf("asha@mail.test", /is booked for/)[0][3], /Wednesday.*10:00/s);
+  const st = mailOf("sita@mail.test", /test\.html/)[0][3].match(/t=([\w-]+)/)[1];
+  assert.equal((await call(`/careers/test/${st}/book`, { slot: "2026-12-02T05:00:00.000Z" })).status, 200); // 2 Dec, 10:30 am
+
+  // Not yet open; a reminder goes about an hour before, with the same link.
+  tick(22 * 3600000 + 10 * 60000); // 2 Dec 08:10
+  assert.equal((await call(`/careers/test/${tok}/start`, {})).status, 409);
+  await runHiringPipeline(app);
+  assert.equal(mailOf("asha@mail.test", /starts at/).length, 0);
+  tick(55 * 60000); // 09:05
+  await runHiringPipeline(app);
+  await runHiringPipeline(app);
+  const reminders = mailOf("asha@mail.test", /starts at/);
+  assert.equal(reminders.length, 1);
+  assert.ok(reminders[0][3].includes(`t=${tok}`));
+  // Less than an hour to go: the time can no longer be changed.
+  assert.equal((await call(`/careers/test/${tok}/book`, { slot: "2026-12-03T04:30:00.000Z" })).status, 409);
+
+  tick(50 * 60000); // 09:55: open 5 minutes early
+  const started = await call(`/careers/test/${tok}/start`, {});
+  assert.equal(started.status, 200, JSON.stringify(started.data));
+  await call(`/careers/test/${tok}/submit`, { answers: { 0: 0 } });
+  assert.equal((await cand(id)).stage, "interview");
+
+  // Sita books 10:30 on 2 Dec but never opens it: the link closes 15 minutes after.
+  tick(51 * 60000); // 9:55 + 51 min = 10:46
+  await runHiringPipeline(app);
+  assert.equal((await cand(late)).pipeline, "test_expired");
+  assert.equal((await call(`/careers/test/${st}/start`, {})).status, 410);
 });

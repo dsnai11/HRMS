@@ -51,6 +51,49 @@ const WARNING = new Set(["tab_hidden", "fullscreen_exit", "camera_off", "paste",
 const WARN_LIMIT = 3;
 const SNAP_DAYS = 90; // photos are deleted this long after the test
 
+// Booking a time: the candidate picks a 30-minute start time from the job's hours over the
+// next few days; the link opens OPEN_EARLY_MIN before it and closes GRACE_MIN after it.
+const OPEN_EARLY_MIN = 5;
+const GRACE_MIN = 15;
+const MAX_RESCHEDULES = 2;
+const zoneParts = (timezone, ms) =>
+  Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone: timezone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
+      .formatToParts(new Date(ms))
+      .map((p) => [p.type, Number(p.value)]),
+  );
+/** A wall-clock time in the company's time zone, as milliseconds since 1970 (UTC). */
+function zoned(timezone, y, mo, d, h, mi) {
+  const guess = Date.UTC(y, mo, d, h, mi);
+  const g = zoneParts(timezone, guess);
+  return guess - (Date.UTC(g.year, g.month - 1, g.day, g.hour, g.minute) - guess);
+}
+/** Start times a candidate may book: every 30 minutes in the job's hours, from an hour from now. */
+export function testSlots(t, now, timezone) {
+  const today = zoneParts(timezone, now);
+  const out = [];
+  for (let day = 0; day <= (t.slot_days ?? 3); day++)
+    for (let m = (t.slot_from ?? 10) * 60; m < (t.slot_to ?? 18) * 60; m += 30) {
+      const at = zoned(timezone, today.year, today.month - 1, today.day + day, Math.floor(m / 60), m % 60);
+      if (at >= now + 3600000) out.push(new Date(at).toISOString());
+    }
+  return out;
+}
+export const slotText = (iso, timezone) =>
+  new Date(iso).toLocaleString("en-IN", { timeZone: timezone, weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", hour12: true }) +
+  " (India time)";
+const appBase = () => (process.env.APP_URL || process.env.PUBLIC_URL || "").replace(/\/$/, "");
+/** The candidate's test link, when the token was kept (encrypted); otherwise null. */
+function testLink(t) {
+  const key = encryptionKey();
+  if (!key || !t.token_enc) return null;
+  try {
+    return `${appBase()}/test.html?t=${decryptJson(t.token_enc, key).token}`;
+  } catch {
+    return null;
+  }
+}
+
 export async function runHiringPipeline(app, { limit = 5 } = {}) {
   const { db, clock } = app;
   const nowIso = () => new Date(clock()).toISOString();
@@ -120,6 +163,22 @@ export async function runHiringPipeline(app, { limit = 5 } = {}) {
       await event(c.id, "pipeline", `Score ${score}% is below the benchmark of ${o.min_score}%; kept for HR to look at.`);
     }
     done.routed++;
+  }
+
+  // A reminder about an hour before a booked test.
+  const soon = await db
+    .prepare(
+      `SELECT t.*,c.name,c.email,c.company_id cc,c.opening_id,c.id cid FROM candidate_tests t JOIN candidates c ON c.id=t.candidate_id
+       WHERE t.status='sent' AND t.booking=1 AND t.slot_at IS NOT NULL AND t.reminded_at IS NULL AND t.slot_at>? AND t.slot_at<=?`,
+    )
+    .all(nowIso(), new Date(now + 70 * 60000).toISOString());
+  for (const t of soon) {
+    await db.prepare("UPDATE candidate_tests SET reminded_at=? WHERE id=?").run(nowIso(), t.id);
+    const c = await db.prepare("SELECT * FROM candidates WHERE id=?").get(t.candidate_id);
+    await candidateMail(app, c, "test_reminder", {
+      details: slotText(t.slot_at, app.timezone || "Asia/Kolkata"),
+      link: testLink(t) || "(use the link in the earlier email)",
+    });
   }
 
   // Tests whose link ran out, or whose time ran out after starting.
@@ -269,18 +328,37 @@ export async function sendTest(app, c, o, user) {
   const expires = new Date(clock() + TEST_DAYS * 86400000).toISOString();
   await db
     .prepare(
-      "INSERT INTO candidate_tests(company_id,candidate_id,opening_id,token_hash,questions,minutes,pass_mark,sent_at,expires_at,proctored) VALUES(?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO candidate_tests(company_id,candidate_id,opening_id,token_hash,questions,minutes,pass_mark,sent_at,expires_at,proctored,booking,slot_days,slot_from,slot_to,token_enc) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     )
-    .run(c.company_id, c.id, o.id, tokenHash(token), JSON.stringify(questions), o.test_minutes, o.test_pass, at, expires, o.test_proctored ? 1 : 0);
+    .run(
+      c.company_id,
+      c.id,
+      o.id,
+      tokenHash(token),
+      JSON.stringify(questions),
+      o.test_minutes,
+      o.test_pass,
+      at,
+      expires,
+      o.test_proctored ? 1 : 0,
+      o.test_booking ? 1 : 0,
+      o.slot_days ?? 3,
+      o.slot_from ?? 10,
+      o.slot_to ?? 18,
+      encryptionKey() ? encryptJson({ token }, encryptionKey()) : null,
+    );
   await db.prepare("UPDATE candidates SET stage='screening',pipeline='test_sent',pipeline_at=?,updated_at=? WHERE id=?").run(at, at, c.id);
   if (user)
     await db
       .prepare("INSERT INTO candidate_events(candidate_id,kind,detail,actor_id,created_at) VALUES(?,?,?,?,?)")
       .run(c.id, "pipeline", `${user.name} sent the screening test.`, user.id, at);
-  const base = (process.env.APP_URL || process.env.PUBLIC_URL || "").replace(/\/$/, "");
   await candidateMail(app, c, "screening_test", {
-    link: `${base}/test.html?t=${token}`,
-    details: `The test has ${questions.length} questions and takes ${o.test_minutes} minutes once you start. The link is open for ${TEST_DAYS} days.${o.test_proctored ? " It is a proctored test: use a laptop or phone with a camera, in a quiet room on your own. Your camera stays on and photos are taken during the test." : ""}`,
+    link: `${appBase()}/test.html?t=${token}`,
+    details: `The test has ${questions.length} questions and takes ${o.test_minutes} minutes once you start. ${
+      o.test_booking
+        ? `First open the link and choose a time for the test (within ${TEST_DAYS} days). At that time, open the same link again to take it.`
+        : `The link is open for ${TEST_DAYS} days.`
+    }${o.test_proctored ? " It is a proctored test: use a laptop or phone with a camera, in a quiet room on your own. Your camera stays on and photos are taken during the test." : ""}`,
   });
   return { token, expires };
 }
@@ -454,6 +532,10 @@ export function registerAiHiring(router, app) {
       test_pass: o.test_pass,
       test_minutes: o.test_minutes,
       test_proctored: o.test_proctored,
+      test_booking: o.test_booking,
+      slot_days: o.slot_days,
+      slot_from: o.slot_from,
+      slot_to: o.slot_to,
       test_by: o.test_by,
       questions: o.test_questions ? JSON.parse(o.test_questions) : [],
       benchmark_by: by?.name ?? null,
@@ -473,6 +555,10 @@ export function registerAiHiring(router, app) {
       test_pass: Math.round(number(b.test_pass ?? 60, "Test pass mark", 1, 100)),
       test_minutes: Math.round(number(b.test_minutes ?? 20, "Test time", 5, 120)),
       test_proctored: b.test_proctored === false ? 0 : 1,
+      test_booking: b.test_booking === false ? 0 : 1,
+      slot_days: Math.round(number(b.slot_days ?? 3, "Days to choose from", 1, 14)),
+      slot_from: Math.round(number(b.slot_from ?? 10, "Earliest start hour", 0, 23)),
+      slot_to: Math.round(number(b.slot_to ?? 18, "Latest end hour", 1, 24)),
       benchmark_by: user.id,
     };
     if (b.questions !== undefined) {
@@ -483,6 +569,7 @@ export function registerAiHiring(router, app) {
       }
       set.test_by = set.test_questions ? (b.test_by === "ai" ? "ai" : "hr") : null;
     }
+    if (set.slot_to <= set.slot_from) throw new HttpError(400, "The test hours must end after they start.");
     const keys = Object.keys(set);
     await db.prepare(`UPDATE job_openings SET ${keys.map((k) => `${k}=?`).join(",")} WHERE id=?`).run(...keys.map((k) => set[k]), o.id);
     await audit("hiring_automation_saved", { id: o.id, min_score: set.min_score, auto: set.auto_pipeline });
@@ -523,8 +610,7 @@ export function registerAiHiring(router, app) {
     if (!r) throw new HttpError(409, "This job has no test questions yet. Add them, or let the AI write them, under Automation.");
     await audit("screening_test_sent", { id: c.id });
     // The link is shown to HR once (it is stored only as a hash), to share by WhatsApp when email is down.
-    const base = (process.env.APP_URL || process.env.PUBLIC_URL || "").replace(/\/$/, "");
-    return send(200, { ok: true, expires: r.expires, link: `${base}/test.html?t=${r.token}` });
+    return send(200, { ok: true, expires: r.expires, link: `${appBase()}/test.html?t=${r.token}` });
   });
   router.get("/api/admin/candidates/:id/ai", { perm: "recruitment.manage" }, async ({ companyId, params, send }) => {
     const c = await owned("candidates", params.id, companyId, "candidate");
@@ -581,6 +667,26 @@ export function registerAiHiring(router, app) {
     if (!t) throw new HttpError(404, "This test link is not valid.");
     return t;
   };
+  const tz = () => app.timezone || "Asia/Kolkata";
+  const canChange = (t) => !t.slot_at || (t.reschedules < MAX_RESCHEDULES && clock() < Date.parse(t.slot_at) - 3600000);
+  // What the booking part of the page needs: the booked time, whether it is open, and the free times.
+  const bookingInfo = (t) => {
+    const out = { booking: true, slot_at: t.slot_at, slot_text: t.slot_at ? slotText(t.slot_at, tz()) : null, book_by: t.slot_at ? null : t.expires_at };
+    if (t.status !== "sent") return out;
+    if (t.slot_at) {
+      out.opens_in = Math.max(0, Math.round((Date.parse(t.slot_at) - OPEN_EARLY_MIN * 60000 - clock()) / 1000));
+      out.open_minutes = OPEN_EARLY_MIN;
+      out.grace_minutes = GRACE_MIN;
+    }
+    out.can_change = canChange(t);
+    if (out.can_change)
+      out.slots = testSlots(t, clock(), tz()).map((at) => ({
+        at,
+        day: new Date(at).toLocaleDateString("en-IN", { timeZone: tz(), weekday: "long", day: "numeric", month: "long" }),
+        time: new Date(at).toLocaleTimeString("en-IN", { timeZone: tz(), hour: "numeric", minute: "2-digit", hour12: true }),
+      }));
+    return out;
+  };
   const testInfo = async (t) => {
     const o = await db.prepare("SELECT title FROM job_openings WHERE id=?").get(t.opening_id);
     const co = await db.prepare("SELECT name FROM companies WHERE id=?").get(t.company_id);
@@ -596,6 +702,7 @@ export function registerAiHiring(router, app) {
       seconds_left: left,
       proctored: Boolean(t.proctored),
       snap_seconds: SNAP_SECONDS,
+      ...(t.booking ? bookingInfo(t) : {}),
       ...(t.status === "started" ? { questions: publicTest(qs) } : {}),
     };
   };
@@ -610,6 +717,11 @@ export function registerAiHiring(router, app) {
     const b = await body();
     if (t.proctored && (b.consent !== true || b.camera !== true))
       throw new HttpError(400, "This test needs your camera on and your agreement to proctoring.");
+    if (t.status === "sent" && t.booking) {
+      if (!t.slot_at) throw new HttpError(409, "Choose a time for your test first.");
+      if (clock() < Date.parse(t.slot_at) - OPEN_EARLY_MIN * 60000)
+        throw new HttpError(409, `Your test opens ${OPEN_EARLY_MIN} minutes before ${slotText(t.slot_at, tz())}.`);
+    }
     if (t.status === "sent") {
       if (t.expires_at < nowIso()) throw new HttpError(410, "This test link has expired.");
       await db.prepare("UPDATE candidate_tests SET status='started',started_at=?,consent_at=? WHERE id=? AND status='sent'").run(nowIso(), t.proctored ? nowIso() : null, t.id);
@@ -630,6 +742,27 @@ export function registerAiHiring(router, app) {
     if (t.status !== "started" || !t.proctored) throw new HttpError(409, "This test is not running.");
     if (Date.parse(t.started_at) + (t.minutes + 2) * 60000 < clock()) throw new HttpError(410, "The time for this test has run out.");
   };
+  router.post("/api/careers/test/:token/book", { public: true }, async ({ req, params, body, send }) => {
+    rateLimit(`test-book:${clientIp(req)}`, 30);
+    const t = await testByToken(params.token);
+    if (!t.booking || t.status !== "sent") throw new HttpError(409, "This test cannot be booked now.");
+    if (t.expires_at < nowIso()) throw new HttpError(410, "This test link has expired.");
+    if (!canChange(t))
+      throw new HttpError(409, t.reschedules >= MAX_RESCHEDULES ? "The time has already been changed twice." : "The time can no longer be changed (less than an hour to go).");
+    const slot = String((await body()).slot || "");
+    if (!testSlots(t, clock(), tz()).includes(slot)) throw new HttpError(400, "Choose one of the times shown.");
+    const again = Boolean(t.slot_at);
+    await db
+      .prepare("UPDATE candidate_tests SET slot_at=?,booked_at=?,expires_at=?,reschedules=reschedules+?,reminded_at=NULL WHERE id=?")
+      .run(slot, nowIso(), new Date(Date.parse(slot) + GRACE_MIN * 60000).toISOString(), again ? 1 : 0, t.id);
+    const c = await db.prepare("SELECT * FROM candidates WHERE id=?").get(t.candidate_id);
+    await db
+      .prepare("INSERT INTO candidate_events(candidate_id,kind,detail,actor_id,created_at) VALUES(?,?,?,?,?)")
+      .run(c.id, "pipeline", `${again ? "Changed the screening test time to" : "Booked the screening test for"} ${slotText(slot, tz())}.`, null, nowIso());
+    await candidateMail(app, c, "test_booked", { details: slotText(slot, tz()), link: `${appBase()}/test.html?t=${params.token}` });
+    return send(200, await testInfo(await testByToken(params.token)));
+  });
+
   router.post("/api/careers/test/:token/event", { public: true }, async ({ req, params, body, send }) => {
     rateLimit(`test-ev:${clientIp(req)}`, 300);
     const t = await testByToken(params.token);
@@ -845,6 +978,7 @@ function testView(t, photos = []) {
     sent_at: t.sent_at,
     submitted_at: t.submitted_at,
     started_at: t.started_at,
+    slot_at: t.slot_at,
     total: testTotal(qs),
     proctored: Boolean(t.proctored),
     proctor_review: t.proctor_review,
