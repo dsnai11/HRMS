@@ -406,7 +406,7 @@ export function createApp({
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "DENY",
       "Referrer-Policy": "no-referrer",
-      "Permissions-Policy": "geolocation=(self)",
+      "Permissions-Policy": "geolocation=(self), camera=(self)",
       "Content-Security-Policy":
         "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org; object-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'",
     };

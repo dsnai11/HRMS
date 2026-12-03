@@ -34,6 +34,22 @@ import {
 const TEST_DAYS = 3; // how long a test link stays open
 const OCR_WAIT_MS = 15 * 60000; // give a scanned resume time to be read before scoring without it
 const BELOW = ["hold", "reject"];
+// Proctoring: a photo every SNAP_SECONDS; these events count as warnings. A pass with
+// WARN_LIMIT or more warnings (or too few photos) waits for HR before going to the manager.
+export const SNAP_SECONDS = 30;
+const PROCTOR_EVENTS = {
+  tab_hidden: "Left the test tab or window",
+  fullscreen_exit: "Left full screen",
+  camera_off: "Camera went off",
+  paste: "Pasted text",
+  copy: "Copied text",
+  reload: "Reloaded the page",
+  camera_on: "Camera back on",
+  no_face: "No face in the photo",
+};
+const WARNING = new Set(["tab_hidden", "fullscreen_exit", "camera_off", "paste", "copy", "reload"]);
+const WARN_LIMIT = 3;
+const SNAP_DAYS = 90; // photos are deleted this long after the test
 
 export async function runHiringPipeline(app, { limit = 5 } = {}) {
   const { db, clock } = app;
@@ -141,6 +157,15 @@ export async function runHiringPipeline(app, { limit = 5 } = {}) {
     }
   }
 
+  // Test photos are kept for SNAP_DAYS, then deleted.
+  const old = await db
+    .prepare("SELECT s.id,s.data FROM candidate_test_snaps s WHERE s.taken_at<? ORDER BY s.id LIMIT 200")
+    .all(new Date(now - SNAP_DAYS * 86400000).toISOString());
+  for (const p of old) {
+    await app.blobs?.remove(p.data).catch(() => {});
+    await db.prepare("DELETE FROM candidate_test_snaps WHERE id=?").run(p.id);
+  }
+
   // Jobs posted to boards set to post automatically.
   done.posted = await autoPost(app);
   return done;
@@ -167,12 +192,39 @@ export async function finishTest(app, t, marks, by) {
   const c = await db.prepare("SELECT * FROM candidates WHERE id=?").get(t.candidate_id);
   if (!c || !["applied", "screening"].includes(c.stage)) return { score, passed };
   const o = await db.prepare("SELECT * FROM job_openings WHERE id=?").get(t.opening_id);
-  if (passed) await toManager(app, c, o, `Screening test ${score}% (pass mark ${t.pass_mark}%).`);
+  const review = passed ? await proctorConcern(db, t.id) : null;
+  if (passed && review) {
+    await db.prepare("UPDATE candidate_tests SET proctor_review='pending' WHERE id=?").run(t.id);
+    await db.prepare("UPDATE candidates SET pipeline='proctor_review',pipeline_at=?,updated_at=? WHERE id=?").run(at, at, c.id);
+    await db
+      .prepare("INSERT INTO candidate_events(candidate_id,kind,detail,actor_id,created_at) VALUES(?,?,?,?,?)")
+      .run(c.id, "pipeline", `Screening test ${score}% passed, but proctoring needs a look: ${review}`.slice(0, 500), null, at);
+    const hr = (await staffWith(db, c.company_id, ["recruitment.manage"])).map((r) => r.id);
+    if (hr.length)
+      await app.notify(hr, { companyId: c.company_id, kind: "hiring", title: `Check the test of ${c.name}`, body: `Passed with ${score}%, but ${review}. Open the candidate to see the photos and decide.`, link: "hiring" });
+  } else if (passed) await toManager(app, c, o, `Screening test ${score}% (pass mark ${t.pass_mark}%).`);
   else {
     await db.prepare("UPDATE candidates SET pipeline='test_failed',pipeline_at=? WHERE id=?").run(at, c.id);
     await app.moveCandidateStage(c, "rejected", `Screening test ${score}% is below the pass mark of ${t.pass_mark}%`, null, c.company_id);
   }
   return { score, passed };
+}
+
+/** Why a proctored test needs HR to look before it counts, or null when it was clean. */
+export async function proctorConcern(db, testId) {
+  const t = await db.prepare("SELECT * FROM candidate_tests WHERE id=?").get(testId);
+  if (!t?.proctored) return null;
+  const why = [];
+  if (t.proctor_flags >= WARN_LIMIT) {
+    const kinds = {};
+    for (const e of JSON.parse(t.proctor_events || "[]")) if (WARNING.has(e.kind)) kinds[e.kind] = (kinds[e.kind] || 0) + 1;
+    why.push(`${t.proctor_flags} warnings (${Object.entries(kinds).map(([k, n]) => `${PROCTOR_EVENTS[k].toLowerCase()} ×${n}`).join(", ")})`);
+  }
+  const snaps = Number((await db.prepare("SELECT COUNT(*) n FROM candidate_test_snaps WHERE test_id=?").get(t.id)).n);
+  const secs = t.started_at && t.submitted_at ? (Date.parse(t.submitted_at) - Date.parse(t.started_at)) / 1000 : 0;
+  const expected = Math.floor(secs / SNAP_SECONDS) + 1;
+  if (snaps < Math.ceil(expected / 2)) why.push(`only ${snaps} camera photo${snaps === 1 ? "" : "s"} of about ${expected} expected`);
+  return why.length ? why.join("; ") : null;
 }
 
 /** Into the interview stage, and the hiring manager and department head are told. */
@@ -217,9 +269,9 @@ export async function sendTest(app, c, o, user) {
   const expires = new Date(clock() + TEST_DAYS * 86400000).toISOString();
   await db
     .prepare(
-      "INSERT INTO candidate_tests(company_id,candidate_id,opening_id,token_hash,questions,minutes,pass_mark,sent_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO candidate_tests(company_id,candidate_id,opening_id,token_hash,questions,minutes,pass_mark,sent_at,expires_at,proctored) VALUES(?,?,?,?,?,?,?,?,?,?)",
     )
-    .run(c.company_id, c.id, o.id, tokenHash(token), JSON.stringify(questions), o.test_minutes, o.test_pass, at, expires);
+    .run(c.company_id, c.id, o.id, tokenHash(token), JSON.stringify(questions), o.test_minutes, o.test_pass, at, expires, o.test_proctored ? 1 : 0);
   await db.prepare("UPDATE candidates SET stage='screening',pipeline='test_sent',pipeline_at=?,updated_at=? WHERE id=?").run(at, at, c.id);
   if (user)
     await db
@@ -228,7 +280,7 @@ export async function sendTest(app, c, o, user) {
   const base = (process.env.APP_URL || process.env.PUBLIC_URL || "").replace(/\/$/, "");
   await candidateMail(app, c, "screening_test", {
     link: `${base}/test.html?t=${token}`,
-    details: `The test has ${questions.length} questions and takes ${o.test_minutes} minutes once you start. The link is open for ${TEST_DAYS} days.`,
+    details: `The test has ${questions.length} questions and takes ${o.test_minutes} minutes once you start. The link is open for ${TEST_DAYS} days.${o.test_proctored ? " It is a proctored test: use a laptop or phone with a camera, in a quiet room on your own. Your camera stays on and photos are taken during the test." : ""}`,
   });
   return { token, expires };
 }
@@ -401,6 +453,7 @@ export function registerAiHiring(router, app) {
       test_enabled: o.test_enabled,
       test_pass: o.test_pass,
       test_minutes: o.test_minutes,
+      test_proctored: o.test_proctored,
       test_by: o.test_by,
       questions: o.test_questions ? JSON.parse(o.test_questions) : [],
       benchmark_by: by?.name ?? null,
@@ -419,6 +472,7 @@ export function registerAiHiring(router, app) {
       test_enabled: b.test_enabled ? 1 : 0,
       test_pass: Math.round(number(b.test_pass ?? 60, "Test pass mark", 1, 100)),
       test_minutes: Math.round(number(b.test_minutes ?? 20, "Test time", 5, 120)),
+      test_proctored: b.test_proctored === false ? 0 : 1,
       benchmark_by: user.id,
     };
     if (b.questions !== undefined) {
@@ -468,7 +522,9 @@ export function registerAiHiring(router, app) {
     const r = await sendTest(app, c, o, user);
     if (!r) throw new HttpError(409, "This job has no test questions yet. Add them, or let the AI write them, under Automation.");
     await audit("screening_test_sent", { id: c.id });
-    return send(200, { ok: true, expires: r.expires });
+    // The link is shown to HR once (it is stored only as a hash), to share by WhatsApp when email is down.
+    const base = (process.env.APP_URL || process.env.PUBLIC_URL || "").replace(/\/$/, "");
+    return send(200, { ok: true, expires: r.expires, link: `${base}/test.html?t=${r.token}` });
   });
   router.get("/api/admin/candidates/:id/ai", { perm: "recruitment.manage" }, async ({ companyId, params, send }) => {
     const c = await owned("candidates", params.id, companyId, "candidate");
@@ -479,7 +535,11 @@ export function registerAiHiring(router, app) {
       effective: effectiveScore(c),
       stage: c.stage,
       pipeline: c.pipeline,
-      tests: tests.map((t) => testView(t)),
+      tests: await Promise.all(
+        tests.map(async (t) =>
+          testView(t, await db.prepare("SELECT id,taken_at FROM candidate_test_snaps WHERE test_id=? ORDER BY id").all(t.id)),
+        ),
+      ),
     });
   });
   // HR marks the written answers when no AI is set up (or to overrule the AI before it marks).
@@ -534,6 +594,8 @@ export function registerAiHiring(router, app) {
       status: t.status === "sent" && t.expires_at < nowIso() ? "expired" : t.status,
       expires_at: t.expires_at,
       seconds_left: left,
+      proctored: Boolean(t.proctored),
+      snap_seconds: SNAP_SECONDS,
       ...(t.status === "started" ? { questions: publicTest(qs) } : {}),
     };
   };
@@ -541,16 +603,57 @@ export function registerAiHiring(router, app) {
     rateLimit(`test:${clientIp(req)}`, 120);
     return send(200, await testInfo(await testByToken(params.token)));
   });
-  router.post("/api/careers/test/:token/start", { public: true }, async ({ req, params, send }) => {
+  router.post("/api/careers/test/:token/start", { public: true }, async ({ req, params, body, send }) => {
     rateLimit(`test:${clientIp(req)}`, 120);
     const t = await testByToken(params.token);
     if (t.status === "expired") throw new HttpError(410, "This test link has expired.");
+    const b = await body();
+    if (t.proctored && (b.consent !== true || b.camera !== true))
+      throw new HttpError(400, "This test needs your camera on and your agreement to proctoring.");
     if (t.status === "sent") {
       if (t.expires_at < nowIso()) throw new HttpError(410, "This test link has expired.");
-      await db.prepare("UPDATE candidate_tests SET status='started',started_at=? WHERE id=? AND status='sent'").run(nowIso(), t.id);
+      await db.prepare("UPDATE candidate_tests SET status='started',started_at=?,consent_at=? WHERE id=? AND status='sent'").run(nowIso(), t.proctored ? nowIso() : null, t.id);
     } else if (t.status !== "started") throw new HttpError(409, "This test has already been completed.");
+    else if (t.proctored) await proctorEvent(t, "reload");
     return send(200, await testInfo(await testByToken(params.token)));
   });
+  // ---- proctoring: warnings and camera photos while the test is running ----
+  async function proctorEvent(t, kind) {
+    const events = JSON.parse(t.proctor_events || "[]");
+    if (events.length >= 300) return;
+    events.push({ kind, at: nowIso() });
+    await db
+      .prepare("UPDATE candidate_tests SET proctor_events=?,proctor_flags=proctor_flags+? WHERE id=?")
+      .run(JSON.stringify(events), WARNING.has(kind) ? 1 : 0, t.id);
+  }
+  const running = (t) => {
+    if (t.status !== "started" || !t.proctored) throw new HttpError(409, "This test is not running.");
+    if (Date.parse(t.started_at) + (t.minutes + 2) * 60000 < clock()) throw new HttpError(410, "The time for this test has run out.");
+  };
+  router.post("/api/careers/test/:token/event", { public: true }, async ({ req, params, body, send }) => {
+    rateLimit(`test-ev:${clientIp(req)}`, 300);
+    const t = await testByToken(params.token);
+    running(t);
+    await proctorEvent(t, oneOf((await body()).kind, "Event", Object.keys(PROCTOR_EVENTS)));
+    return send(200, { ok: true });
+  });
+  router.post("/api/careers/test/:token/snap", { public: true }, async ({ req, params, body, send }) => {
+    rateLimit(`test-snap:${clientIp(req)}`, 300);
+    const t = await testByToken(params.token);
+    running(t);
+    const image = String((await body(400_000)).image || "");
+    const bytes = Buffer.from(image, "base64");
+    // A JPEG from the camera: starts FF D8, a few KB to 250 KB.
+    if (bytes.length < 500 || bytes.length > 250_000 || bytes[0] !== 0xff || bytes[1] !== 0xd8)
+      throw new HttpError(400, "That is not a camera photo.");
+    const n = Number((await db.prepare("SELECT COUNT(*) n FROM candidate_test_snaps WHERE test_id=?").get(t.id)).n);
+    if (n >= Math.ceil(((t.minutes + 2) * 60) / SNAP_SECONDS) + 10) return send(200, { ok: true, skipped: true });
+    await db
+      .prepare("INSERT INTO candidate_test_snaps(company_id,test_id,taken_at,data) VALUES(?,?,?,?)")
+      .run(t.company_id, t.id, nowIso(), await app.blobs.put(bytes.toString("base64"), "test-photos"));
+    return send(201, { ok: true });
+  });
+
   router.post("/api/careers/test/:token/submit", { public: true }, async ({ req, params, body, send }) => {
     rateLimit(`test:${clientIp(req)}`, 120);
     const t = await testByToken(params.token);
@@ -578,6 +681,32 @@ export function registerAiHiring(router, app) {
       if (hr.length)
         await app.notify(hr, { companyId: t.company_id, kind: "hiring", title: `Screening test to mark: ${c.name}`, body: "The written answers need marking (no AI is set up).", link: "hiring" });
     }
+    return send(200, { ok: true });
+  });
+
+  // ---- HR: proctoring photos and the decision on a flagged test ----
+  router.get("/api/admin/test-photos/:id", { perm: "recruitment.manage" }, async ({ companyId, params, res, headers }) => {
+    const p = await owned("candidate_test_snaps", params.id, companyId, "photo");
+    const bytes = await app.blobs.bytes(p.data);
+    res.writeHead(200, { ...headers, "Content-Type": "image/jpeg", "Cache-Control": "private, max-age=3600" });
+    res.end(bytes);
+  });
+  router.post("/api/admin/tests/:id/proctor-decision", { perm: "recruitment.manage" }, async ({ user, companyId, params, body, send, audit }) => {
+    const t = await owned("candidate_tests", params.id, companyId, "test");
+    if (t.proctor_review !== "pending") throw new HttpError(409, "This test is not waiting for a proctoring check.");
+    const b = await body();
+    const decision = oneOf(b.decision, "Decision", ["accept", "reject"]);
+    const note = optionalString(b.note, "Note", 300);
+    const c = await db.prepare("SELECT * FROM candidates WHERE id=?").get(t.candidate_id);
+    await db.prepare("UPDATE candidate_tests SET proctor_review=? WHERE id=?").run(decision === "accept" ? "accepted" : "rejected", t.id);
+    if (decision === "accept") {
+      const o = await db.prepare("SELECT * FROM job_openings WHERE id=?").get(t.opening_id);
+      await toManager(app, c, o, `Screening test ${t.score}%; proctoring checked by ${user.name}${note ? ` (${note})` : ""}.`);
+    } else {
+      await db.prepare("UPDATE candidates SET pipeline='test_failed',pipeline_at=? WHERE id=?").run(nowIso(), c.id);
+      await app.moveCandidateStage(c, "rejected", note || "The screening test did not meet the proctoring rules", user, companyId);
+    }
+    await audit("screening_test_proctor_decision", { id: t.id, decision });
     return send(200, { ok: true });
   });
 
@@ -702,7 +831,7 @@ export function registerAiHiring(router, app) {
 }
 
 /** A test as HR sees it: each question with the answer given and the mark. */
-function testView(t) {
+function testView(t, photos = []) {
   const qs = JSON.parse(t.questions);
   const answers = JSON.parse(t.answers || "{}");
   const marks = t.marks ? JSON.parse(t.marks) : null;
@@ -715,7 +844,13 @@ function testView(t) {
     marked_by: t.marked_by,
     sent_at: t.sent_at,
     submitted_at: t.submitted_at,
+    started_at: t.started_at,
     total: testTotal(qs),
+    proctored: Boolean(t.proctored),
+    proctor_review: t.proctor_review,
+    warnings: t.proctor_flags,
+    events: JSON.parse(t.proctor_events || "[]").map((e) => ({ ...e, label: PROCTOR_EVENTS[e.kind] || e.kind, warning: WARNING.has(e.kind) })),
+    photos,
     items: qs.map((q, i) => ({
       type: q.type,
       text: q.text,

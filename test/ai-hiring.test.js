@@ -142,7 +142,7 @@ test("automation: AI score + benchmark, test by email, AI marking, manager inter
   const got = await call(`/hiring/openings/${jobId}/automation`, undefined, boss.token);
   assert.equal(got.status, 200);
   assert.equal(got.data.ai.ready, true);
-  const saved = await call(`/hiring/openings/${jobId}/automation`, { auto_pipeline: true, min_score: 60, below_action: "reject", test_enabled: true, test_pass: 60, test_minutes: 20 }, boss.token, "PUT");
+  const saved = await call(`/hiring/openings/${jobId}/automation`, { auto_pipeline: true, min_score: 60, below_action: "reject", test_enabled: true, test_proctored: false, test_pass: 60, test_minutes: 20 }, boss.token, "PUT");
   assert.equal(saved.status, 200, JSON.stringify(saved.data));
 
   const good = await apply(jobId, "Asha Rao", "Accounts executive, 3 years of Tally ERP, GST filing and TDS returns.");
@@ -220,6 +220,7 @@ test("without AI: keyword score routes, HR marks written answers, hold below the
       min_score: 40,
       below_action: "hold",
       test_enabled: true,
+      test_proctored: false,
       test_pass: 50,
       test_minutes: 10,
       questions: [
@@ -321,7 +322,85 @@ test("Write with AI fills an advert; HR sends a test by hand", async (t) => {
   const id = await apply(jobId, "Asha Rao", "Tally GST");
   const s = await call(`/admin/candidates/${id}/test`, {}, admin);
   assert.equal(s.status, 200, JSON.stringify(s.data));
+  // HR gets the link too, and it opens the test.
+  const link = s.data.link.match(/test\.html\?t=([\w-]+)$/)[1];
+  assert.equal((await call(`/careers/test/${link}`)).data.status, "sent");
   assert.equal((await cand(id)).stage, "screening");
   const score = await call(`/admin/candidates/${id}/ai-score`, {}, admin);
   assert.equal(score.data.score, 90);
+});
+
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(1200, 1)]).toString("base64");
+
+test("proctored test: consent and camera to start, photos and warnings, a flagged pass waits for HR", async (t) => {
+  const { db, app, call, admin, person, job, apply, cand, mails, tick } = await world(t);
+  const hr = await person("Nisha", { role: "hr" });
+  const boss = await person("Arun");
+  const jobId = await job({ hiring_manager_id: boss.id });
+  const auto = await call(`/hiring/openings/${jobId}/automation`, undefined, admin);
+  assert.equal(auto.data.test_proctored, 1, "proctored by default");
+  await call(
+    `/hiring/openings/${jobId}/automation`,
+    { auto_pipeline: true, min_score: 40, test_enabled: true, test_proctored: true, test_pass: 50, test_minutes: 10, questions: [{ type: "mcq", text: "GST?", options: ["Tax", "Bank"], correct: 0 }] },
+    admin,
+    "PUT",
+  );
+  const clean = await apply(jobId, "Asha Rao", "Tally, GST filing, TDS returns, bank reconciliation, accounts executive.");
+  const flagged = await apply(jobId, "Meena Joshi", "Tally GST TDS bank reconciliation accounts executive.");
+  await runHiringPipeline(app);
+  const tok = (who) => mails.find((m) => m[1] === who && /test\.html/.test(m[3]))[3];
+  assert.match(tok("asha@mail.test"), /proctored test/);
+  const a = tok("asha@mail.test").match(/t=([\w-]+)/)[1];
+  const m = tok("meena@mail.test").match(/t=([\w-]+)/)[1];
+
+  assert.equal((await call(`/careers/test/${a}`)).data.proctored, true);
+  // No camera or no consent: cannot start. Photos only while running.
+  assert.equal((await call(`/careers/test/${a}/start`, {})).status, 400);
+  assert.equal((await call(`/careers/test/${a}/start`, { consent: true })).status, 400);
+  assert.equal((await call(`/careers/test/${a}/snap`, { image: JPEG })).status, 409);
+  assert.equal((await call(`/careers/test/${a}/start`, { consent: true, camera: true })).status, 200);
+  assert.equal((await call(`/careers/test/${a}/snap`, { image: Buffer.from("not a photo at all".repeat(50)).toString("base64") })).status, 400);
+  assert.equal((await call(`/careers/test/${a}/event`, { kind: "hack" })).status, 400);
+  // Asha: a photo every 30 seconds for 2 minutes, one tab switch.
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await call(`/careers/test/${a}/snap`, { image: JPEG })).status, 201);
+    if (i < 4) tick(30000);
+  }
+  await call(`/careers/test/${a}/event`, { kind: "tab_hidden" });
+  await call(`/careers/test/${a}/submit`, { answers: { 0: 0 } });
+  assert.equal((await cand(clean)).pipeline, "manager", "one warning is fine");
+
+  // Meena: three warnings and a single photo; passes, but waits for HR.
+  await call(`/careers/test/${m}/start`, { consent: true, camera: true });
+  await call(`/careers/test/${m}/snap`, { image: JPEG });
+  for (const kind of ["tab_hidden", "paste", "fullscreen_exit"]) await call(`/careers/test/${m}/event`, { kind });
+  tick(4 * 60000);
+  // Opening the page again during the test is recorded too.
+  await call(`/careers/test/${m}/start`, { consent: true, camera: true });
+  await call(`/careers/test/${m}/submit`, { answers: { 0: 0 } });
+  const mc = await cand(flagged);
+  assert.equal(mc.stage, "screening");
+  assert.equal(mc.pipeline, "proctor_review");
+  const note = await db.prepare("SELECT title,body FROM notifications WHERE user_id=? AND title LIKE 'Check the test%'").get(hr.id);
+  assert.match(note.body, /4 warnings/);
+  assert.match(note.body, /only 1 camera photo/);
+
+  const view = (await call(`/admin/candidates/${flagged}/ai`, undefined, admin)).data.tests[0];
+  assert.equal(view.proctor_review, "pending");
+  assert.equal(view.photos.length, 1);
+  assert.deepEqual(view.events.map((e) => e.kind), ["tab_hidden", "paste", "fullscreen_exit", "reload"]);
+  // Photos are for HR only.
+  assert.equal((await call(`/admin/test-photos/${view.photos[0].id}`, undefined, boss.token)).status, 403);
+  const img = await call(`/admin/test-photos/${view.photos[0].id}`, undefined, admin);
+  assert.equal(img.status, 200);
+
+  const ok = await call(`/admin/tests/${view.id}/proctor-decision`, { decision: "accept", note: "Spoke to her; she lost connection" }, admin);
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  assert.equal((await cand(flagged)).pipeline, "manager");
+  assert.equal((await call(`/admin/tests/${view.id}/proctor-decision`, { decision: "reject" }, admin)).status, 409);
+
+  // Photos are deleted after 90 days.
+  tick(91 * 86400000);
+  await runHiringPipeline(app);
+  assert.equal(Number((await db.prepare("SELECT COUNT(*) n FROM candidate_test_snaps").get()).n), 0);
 });
