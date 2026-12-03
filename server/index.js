@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { openConfiguredDatabase, tokenHash } from "./db.js";
 import { HttpError, clientIp, readBody } from "./http.js";
+import { createRelay } from "./relay.js";
 import { createRouter } from "./router.js";
 import { can } from "./rbac.js";
 import { loadPolicy } from "./policy.js";
@@ -561,7 +562,14 @@ export function createApp({
   });
   return { server, db, app };
 }
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.env.RELAY_TO) {
+  // Relay mode (see relay.js): no database, no jobs; traffic goes on to RELAY_TO.
+  const relay = createRelay(process.env.RELAY_TO, { clientIp: (req) => clientIp(req) });
+  relay.listen(Number(process.env.PORT) || 3000, "0.0.0.0", () =>
+    console.log(`HRMS relay on port ${process.env.PORT || 3000} -> ${process.env.RELAY_TO}`),
+  );
+  for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => relay.close(() => process.exit(0)));
+} else if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { server, db, app } = createApp({
     db: await openConfiguredDatabase(),
   });
