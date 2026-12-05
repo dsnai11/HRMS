@@ -152,7 +152,7 @@ function DayPlan({ api, refreshKey }: { api: Api; refreshKey: number }) {
     <View style={f.card} accessibilityLabel="Today's day plan">
       <View style={f.head}>
         <Icon name="list-outline" size={22} color={T.primary} />
-        <Text style={f.heading}>Today's day plan</Text>
+        <Text style={f.heading}>Today’s day plan</Text>
       </View>
       {!editing ? (
         <>
