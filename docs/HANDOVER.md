@@ -1,6 +1,6 @@
 # Handover: Laxmi India Finance HRMS
 
-Updated **28 November 2026**. This is the one document a new owner or developer needs to take over the project: what it is, where everything lives, which accounts to hand over, how to run and deploy it, what is built, and what is still open. It replaces the older copies (20 October and 5 November).
+Updated **5 December 2026** (moved to Railway Pro). This is the one document a new owner or developer needs to take over the project: what it is, where everything lives, which accounts to hand over, how to run and deploy it, what is built, and what is still open. It replaces the older copies (20 October and 5 November).
 
 ---
 
@@ -11,9 +11,9 @@ An HRMS for Laxmi India Finance Ltd. (NBFC, head office Jaipur, 180+ branches): 
 | Thing | Where |
 | --- | --- |
 | Code | GitHub **dsnai11/HRMS** (private), branch `main` |
-| Live portal | https://hrms-hfsr.onrender.com (Render service **HRMS**, id `srv-db940gu7bikc73djse2g`, Oregon, **free instance**; every merge to `main` deploys) |
-| Spare copy on Railway | https://hrms-production-cd71df61.up.railway.app (Railway project **laxmi-hrms**, workspace on the Hobby plan). Tried on 3 Dec 2026 and rolled back the same day: Hobby blocks SMTP just like Render free. It now runs with `RELAY_TO=https://hrms-hfsr.onrender.com`, so it holds no data and runs no jobs. Safe to delete. |
-| Health check | https://hrms-hfsr.onrender.com/health → `{"ok":true}` |
+| Live portal | https://hrms-production-cd71df61.up.railway.app (Railway project **laxmi-hrms**, service **hrms**, workspace "dsnai11's Projects" on the **Pro** plan, region US East (Virginia), next to the database; every merge to `main` deploys). Live there since 5 Dec 2026. |
+| Old address (forwarder) | https://hrms-hfsr.onrender.com (Render service **HRMS**, id `srv-db940gu7bikc73djse2g`, free instance) runs with `RELAY_TO=https://hrms-production-cd71df61.up.railway.app`: no data, no jobs; phone API calls are forwarded and browser pages redirected to Railway. **Keep it until every phone has the new app build** (built with the Railway address), then suspend or delete it. |
+| Health check | https://hrms-production-cd71df61.up.railway.app/health → `{"ok":true}` (the old address answers `{"ok":true,"relay":…}`) |
 | Database | Neon project `square-frog-78622540` (Postgres, AWS us-east-2, free plan: 1 GB, 6-hour history) |
 | Tests on GitHub | Action **Validate HRMS** (`.github/workflows/ci.yml`) on every push and pull request |
 | Phone builds | Action **Build mobile apps** (`build-mobile.yml`): unsigned Android APK and iPhone IPA as downloadable artifacts |
@@ -29,12 +29,12 @@ Nothing here is stored in the repository. Hand each one over deliberately.
 | Account | What to do |
 | --- | --- |
 | **GitHub** `dsnai11/HRMS` | Add the new person as a collaborator (Settings → Collaborators), or transfer the repository to the company's GitHub organisation. Repository **secrets** (`DATABASE_URL`, `BACKUP_PASSPHRASE`) stay with the repo. Actions billing must stay valid or tests, phone builds and backups stop (this happened 15–26 Nov). |
-| **Render** (workspace "My Workspace") | Invite the new person to the workspace, or move the HRMS service to a company workspace. Environment variables live here (section 5). |
-| **Railway** (workspace "dsnai11's Projects", Hobby) | Only the spare relay copy (see section 1); it can be deleted. |
+| **Railway** (workspace "dsnai11's Projects", Pro) | The live site. Invite the new person to the workspace, or move the project to a company workspace. Environment variables live here (section 5). Billing must stay valid or the site stops. |
+| **Render** (workspace "My Workspace") | Only the old-address forwarder (section 1); delete it once all phones run the new app build. |
 | **Neon** project `square-frog-78622540` | Invite the new person, or transfer the project to a company Neon account. |
-| **`DATA_ENCRYPTION_KEY`** (on Render; the same value was copied to the Railway spare) | Copy it into the company password manager. It encrypts PAN, UAN, ESI number, bank details and two-factor secrets. **If lost, that data cannot be recovered. Never change it casually.** |
+| **`DATA_ENCRYPTION_KEY`** (on Railway; the same value is still on Render) | Copy it into the company password manager. It encrypts PAN, UAN, ESI number, bank details and two-factor secrets. **If lost, that data cannot be recovered. Never change it casually.** |
 | **Backup passphrase** | Was generated into `MY HRMS/backup-passphrase-KEEP-SAFE.txt` (outside the repo). Move it into the password manager, then delete the file. Without it the nightly backups cannot be opened. |
-| **Company mailbox** used for email | Whoever owns `hrms@…` (or the mailbox in `SMTP_USER`) keeps the password; it is typed only into Render. |
+| **Company mailbox** used for email | Whoever owns `hrms@…` (or the mailbox in `SMTP_USER`) keeps the password; it is typed only into Railway (and was on Render). |
 | **Claude account** | The new person uses their own Claude account; this project needs no shared Claude login. |
 
 ---
@@ -104,29 +104,29 @@ docs/                      OPERATIONS, PILOT, ROADMAP, COMPARISON, PROPOSAL-MATC
 
 ---
 
-## 5. Environment variables (Render → HRMS → Environment)
+## 5. Environment variables (Railway → laxmi-hrms → hrms → Variables)
 
 | Variable | State on 28 Nov | Purpose |
 | --- | --- | --- |
 | `DATABASE_URL` | set | Neon connection string |
 | `DATA_ENCRYPTION_KEY` | set | encrypts sensitive fields. **Back it up (section 2).** |
-| `APP_URL` | set (`https://hrms-hfsr.onrender.com`) | links in emails, password reset, careers and apply links |
+| `APP_URL`, `PUBLIC_URL` | set (the Railway address) | links in emails, password reset, careers and apply links |
 | `COMPANY_NAME`, `REPORT_TIMEZONE`, `NODE_ENV`, `REQUIRE_POSTGRES` | set | defaults |
-| `SETUP_TOKEN` | **still set** | only for creating the first admin. **Delete it now.** |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | **set, but blocked** | email through the company mailbox. **Render's free instance blocks SMTP ports 25/465/587**, so every email fails with "The mail server did not answer in time". Fix: a paid Render instance (about $7/month), or Resend below. Railway Hobby blocks SMTP too; only Railway Pro allows it. Left for later (owner's decision, 3 Dec 2026). |
+| `SETUP_TOKEN` | not on Railway (still on the old Render service) | only for creating the first admin. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | set | email through the company mailbox. Render's free instance and Railway Hobby block SMTP; **Railway Pro allows it**, which is why the site moved there on 5 Dec 2026. Every email before that date shows as failed in the outbox and is not re-sent. |
 | `RESEND_API_KEY` | not set | alternative email route over HTTPS (works on the free instance; needs a verified domain in Resend). If set, it is used instead of SMTP. |
 | `FCM_SERVICE_ACCOUNT` | not set | Android push (Firebase) |
 | `ANTHROPIC_API_KEY`, `BOT_MODEL` | not set (optional) | free-text answers in Ask Laxmi |
 | `AI_PROVIDER`, `AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY`, `AI_TIMEOUT_MS` | not set (optional) | AI in hiring: resume read, test writing and marking, interview questions, Write with AI. `AI_PROVIDER=local` with `AI_BASE_URL` (e.g. `https://<tunnel>/v1`) and `AI_MODEL` (e.g. `qwen2.5:7b`) uses a free model on an office PC running Ollama; `AI_PROVIDER=claude` uses `ANTHROPIC_API_KEY` (paid per use). Unset: hiring uses the keyword ATS score and HR-written tests. See "Free local AI" below. |
 | `S3_*` | recommended before full launch | file storage for selfies, photos, documents (`docs/LAUNCH-5000.md`) |
 | `AUM_FEED_URL`, `AUM_FEED_TOKEN` | not set | branch AUM from the loan system for salary-by-branch |
-| `RELAY_TO` | not set (empty) | when set, the server becomes a relay to that address: no database, no jobs, phone API calls forwarded, pages redirected (`server/relay.js`). For a future move (e.g. to AWS), set it on the old host so installed phone apps keep working until they are rebuilt with the new address. |
+| `RELAY_TO` | empty on Railway; set on the old Render service | when set, the server becomes a relay to that address: no database, no jobs, phone API calls forwarded, pages redirected (`server/relay.js`). For a future move (e.g. to AWS), set it on the old host so installed phone apps keep working until they are rebuilt with the new address. |
 | `FIELD_FORCE`, `WHATSAPP_*`, `SSO_*`, `FF_CALL_*` | optional | see `docs/OPERATIONS.md` and `server/field-force/README.md` |
 
 **Free local AI (for hiring).** The web server has no room to run a model, so the model runs on an office PC and the HRMS calls it:
 1. On a PC with 16 GB RAM (a graphics card helps; without one, expect 20–60 seconds per resume), install Ollama from ollama.com and run `ollama pull qwen2.5:7b`.
 2. Make it reachable from the internet over HTTPS with a tunnel, e.g. Cloudflare Tunnel (`cloudflared tunnel --url http://localhost:11434`), ideally behind Cloudflare Access or a key so others cannot use it.
-3. In Render → Environment set `AI_PROVIDER=local`, `AI_BASE_URL=https://<tunnel-address>/v1`, `AI_MODEL=qwen2.5:7b` (and `AI_API_KEY` if the tunnel needs one).
+3. In Railway → hrms → Variables set `AI_PROVIDER=local`, `AI_BASE_URL=https://<tunnel-address>/v1`, `AI_MODEL=qwen2.5:7b` (and `AI_API_KEY` if the tunnel needs one).
 4. The PC must stay on during office hours; when it is off, hiring falls back to the keyword score and tries the AI again later (3 tries per resume).
 
 The phone app's server address is the GitHub Actions variable `EXPO_PUBLIC_API_URL`. `.env.example` lists every variable with comments. Secrets are never committed.
@@ -135,7 +135,7 @@ The phone app's server address is the GitHub Actions variable `EXPO_PUBLIC_API_U
 
 ## 6. Deploying, builds and backups
 
-- **Work → pull request → merge to `main`** → Render rebuilds the `Dockerfile` and restarts (a few minutes); migrations run at start-up. Then check `/health`.
+- **Work → pull request → merge to `main`** → Railway rebuilds and restarts (a minute or two; it waits for `/health` before switching over); migrations run at start-up. Then check `/health`.
 - **Validate HRMS** runs the tests on the branch push, the PR and the merge (three runs is normal).
 - **Phone apps:** open the latest **Build mobile apps** run and download the APK and IPA under *Artifacts*. A new build is needed whenever `mobile/` changes. The IPA is unsigned (install with Sideloadly and an Apple ID).
 - **Backups:** `backup.yml` runs nightly. A green run can still be a skip: open the log and look for `Wrote out/hrms-…`, or check that the artifact is about 0.7 MB or more. Prove a restore once (`docs/OPERATIONS.md`).
@@ -177,8 +177,8 @@ The phone app's server address is the GitHub Actions variable `EXPO_PUBLIC_API_U
 
 ### Needs the company (not code)
 
-1. **Hosting:** stay on Render while the HRMS is being developed; move to AWS once it is mature (owner's plan, 3 Dec 2026). When moving: point a company address such as `hrms.lifc.in` at the new host, rebuild the phone app with it (GitHub variable `EXPO_PUBLIC_API_URL`), and set `RELAY_TO` on Render until every phone has updated. Email needs a host that allows SMTP, or Resend.
-2. **Secrets housekeeping:** back up `DATA_ENCRYPTION_KEY` and the backup passphrase; delete `SETUP_TOKEN` on Render.
+1. **Hosting:** live on Railway Pro since 5 Dec 2026 (owner's decision). The GitHub variable `EXPO_PUBLIC_API_URL` now holds the Railway address, so the next phone app build talks to Railway directly; once every phone has it, delete the Render forwarder. Better still before that build: point a company address such as `hrms.lifc.in` at Railway (Railway → hrms → Settings → Networking → custom domain), set it in `EXPO_PUBLIC_API_URL`, `APP_URL` and `PUBLIC_URL`, so a future host move needs no app rebuild.
+2. **Secrets housekeeping:** back up `DATA_ENCRYPTION_KEY` and the backup passphrase; delete the Render service (with its `SETUP_TOKEN`) once the forwarder is no longer needed.
 3. **Load real staff:** employee codes, branch, manager, department, designation, grade, salary; set workplaces and department heads.
 4. **Designations:** HR makes the agreed renames in the portal, then imports `Book3-fixed.xlsx` (Organization → Designations → Import from sheet).
 5. **Payroll:** a chartered accountant's review before the first real run; tax slabs after each Budget.
@@ -202,7 +202,7 @@ The phone app's server address is the GitHub Actions variable `EXPO_PUBLIC_API_U
 - Form 16 is the TRACES-signed PDF uploaded by payroll; the HRMS does not generate it.
 - The ATS score is a guide built from text matching (skills, key words, degree level, experience), not a judgement; HR decides.
 - People count against the branch they are in today in cost and budget reports.
-- Free-plan limits: Render sleeps when idle and blocks SMTP; Neon has 1 GB and 6-hour history (hence the nightly backup).
+- Limits: Neon free plan has 1 GB and 6-hour history (hence the nightly backup). Railway Pro does not sleep, so the timed jobs (morning messages, 12:30 report, reminders) run on time.
 
 ---
 
