@@ -11,6 +11,12 @@ import { createAdmin } from "../server/db.js";
 import { createApp } from "../server/index.js";
 import { buildMessage } from "../server/smtp.js";
 
+// One part (text/plain or text/html) of a message, decoded.
+const part = (msg, type) => {
+  const m = msg.match(new RegExp(`Content-Type: ${type}; charset=UTF-8\\r\\nContent-Transfer-Encoding: base64\\r\\n\\r\\n([A-Za-z0-9+/=\\r\\n]+)`));
+  return m ? Buffer.from(m[1].replace(/\r\n/g, ""), "base64").toString() : "";
+};
+
 // A self-signed certificate for the pretend mail server (needs openssl, as on macOS and Render).
 function cert() {
   const dir = mkdtempSync(join(tmpdir(), "smtp-"));
@@ -126,8 +132,15 @@ test("forgot password by email through the company's SMTP server: link, new pass
   assert.equal(asked.status, 200);
   for (let i = 0; i < 50 && !inbox.length; i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal(inbox.length, 1, "one email reached the mail server");
-  const body = Buffer.from(inbox[0].split("\r\n\r\n")[1].replace(/\r\n/g, ""), "base64").toString();
+  const body = part(inbox[0], "text/plain");
+  const html = part(inbox[0], "text/html");
   assert.match(inbox[0], /Subject: Reset your HRMS password/);
+  assert.match(inbox[0], /multipart\/alternative/, "plain text and branded HTML together");
+  assert.match(inbox[0], /Auto-Submitted: auto-generated/);
+  assert.match(html, /<h1[^>]*>Reset your HRMS password<\/h1>/);
+  assert.match(html, /Reset password<\/a>/, "the link is a button");
+  assert.match(html, /v:roundrect/, "Outlook draws its own button");
+  assert.ok(html.match(/\?reset=([0-9a-f]{64})/)?.[1] === body.match(/\?reset=([0-9a-f]{64})/)?.[1], "both versions carry the same link");
   const token = body.match(/\?reset=([0-9a-f]{64})/)?.[1];
   assert.ok(token, body);
   const row = await db.prepare("SELECT status FROM email_outbox ORDER BY id DESC").get();

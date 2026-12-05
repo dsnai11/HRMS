@@ -113,13 +113,15 @@ docs/                      OPERATIONS, PILOT, ROADMAP, COMPARISON, PROPOSAL-MATC
 | `APP_URL`, `PUBLIC_URL` | set (the Railway address) | links in emails, password reset, careers and apply links |
 | `COMPANY_NAME`, `REPORT_TIMEZONE`, `NODE_ENV`, `REQUIRE_POSTGRES` | set | defaults |
 | `SETUP_TOKEN` | not on Railway (still on the old Render service) | only for creating the first admin. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | set | email through the company mailbox. Render's free instance and Railway Hobby block SMTP; **Railway Pro allows it**, which is why the site moved there on 5 Dec 2026. Every email before that date shows as failed in the outbox and is not re-sent. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | set | email through the company mailbox. Render's free instance and Railway Hobby block SMTP; **Railway Pro allows it**, which is why the site moved there on 5 Dec 2026; the first email went out at 12:15 UTC that day. Earlier failed emails are not re-sent. |
 | `RESEND_API_KEY` | not set | alternative email route over HTTPS (works on the free instance; needs a verified domain in Resend). If set, it is used instead of SMTP. |
 | `FCM_SERVICE_ACCOUNT` | not set | Android push (Firebase) |
 | `ANTHROPIC_API_KEY`, `BOT_MODEL` | not set (optional) | free-text answers in Ask Laxmi |
 | `AI_PROVIDER`, `AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY`, `AI_TIMEOUT_MS` | not set (optional) | AI in hiring: resume read, test writing and marking, interview questions, Write with AI. `AI_PROVIDER=local` with `AI_BASE_URL` (e.g. `https://<tunnel>/v1`) and `AI_MODEL` (e.g. `qwen2.5:7b`) uses a free model on an office PC running Ollama; `AI_PROVIDER=claude` uses `ANTHROPIC_API_KEY` (paid per use). Unset: hiring uses the keyword ATS score and HR-written tests. See "Free local AI" below. |
 | `S3_*` | recommended before full launch | file storage for selfies, photos, documents (`docs/LAUNCH-5000.md`) |
 | `AUM_FEED_URL`, `AUM_FEED_TOKEN` | not set | branch AUM from the loan system for salary-by-branch |
+| `MAIL_REPLY_TO` | optional, not set | where replies to HRMS emails go (for example `hr@lifc.in`); without it replies go to `MAIL_FROM`. |
+| `MAIL_STYLE` | optional, not set | every email goes out as a branded page (company logo, brand colour, button, footer) with the plain text alongside for mail programs that want it. `plain` switches back to plain text only. The logo and colour come from Administration → Appearance & branding. |
 | `KEEP_WARM_URL` | set on Railway (`https://hrms-hfsr.onrender.com/health`) | pinged every 10 minutes so the free Render forwarder never sleeps (otherwise the first phone request after 15 idle minutes waits up to a minute). Remove it together with the Render service. |
 | `RELAY_TO` | empty on Railway; set on the old Render service | when set, the server becomes a relay to that address: no database, no jobs, phone API calls forwarded, pages redirected (`server/relay.js`). For a future move (e.g. to AWS), set it on the old host so installed phone apps keep working until they are rebuilt with the new address. |
 | `FIELD_FORCE`, `WHATSAPP_*`, `SSO_*`, `FF_CALL_*` | optional | see `docs/OPERATIONS.md` and `server/field-force/README.md` |

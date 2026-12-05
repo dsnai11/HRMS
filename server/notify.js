@@ -3,6 +3,10 @@
 // never fails the action that caused it.
 import { SMS_KINDS, sendSms, smsConfigured } from "./sms.js";
 import { mailReady, smtpSend } from "./smtp.js";
+import { imageSize, renderEmail } from "./mail-template.js";
+
+// The standard logo (public/brand/logo.png) is 360 × 137.
+const DEFAULT_LOGO = { width: 360, height: 137 };
 
 // Copies (Cc) are kept in the outbox row as comma-separated addresses.
 const ccList = (cc) => (cc ? String(cc).split(",").map((x) => x.trim()).filter(Boolean) : []);
@@ -10,12 +14,50 @@ const ccList = (cc) => (cc ? String(cc).split(",").map((x) => x.trim()).filter(B
 export function createNotifier(app, env = process.env) {
   const { db, clock } = app;
   const mailConfigured = () => mailReady(env);
+  const base = () => (env.APP_URL || env.PUBLIC_URL || "").replace(/\/$/, "");
+
+  // Each company's name, colours and logo, looked up once every ten minutes.
+  const brands = new Map();
+  async function brandFor(companyId) {
+    const hit = brands.get(companyId);
+    if (hit && Date.now() - hit.at < 600000) return hit.brand;
+    const c = companyId
+      ? await db.prepare("SELECT name,brand_primary,brand_accent,brand_logo,brand_updated_at FROM companies WHERE id=?").get(companyId)
+      : null;
+    let size = DEFAULT_LOGO;
+    if (c?.brand_logo && app.blobs) size = imageSize(await Promise.resolve().then(() => app.blobs.bytes(c.brand_logo)).catch(() => null)) ?? { width: 0, height: 0 };
+    const url = base();
+    const brand = {
+      name: c?.name || env.COMPANY_NAME || app.company || "HRMS",
+      primary: c?.brand_primary,
+      accent: c?.brand_accent,
+      // Pictures in email must come from a public web address.
+      logoUrl: url ? (c?.brand_logo ? `${url}/api/branding/logo?v=${encodeURIComponent(c.brand_updated_at ?? "")}` : `${url}/brand/logo.png`) : null,
+      logoWidth: size.width,
+      logoHeight: size.height,
+      portalUrl: url || null,
+    };
+    brands.set(companyId, { at: Date.now(), brand });
+    return brand;
+  }
+  // The branded version of an email; the plain text is always sent too. MAIL_STYLE=plain turns it off.
+  async function htmlFor(row) {
+    if (env.MAIL_STYLE === "plain") return undefined;
+    try {
+      const brand = await brandFor(row.company_id);
+      return renderEmail({ subject: row.subject, text: row.body, brand, attachments: (row.attachments ?? []).map((a) => a.filename), sentAt: new Date(clock()) });
+    } catch (e) {
+      console.error("Branded email failed, sending plain text:", e.message);
+      return undefined;
+    }
+  }
 
   async function sendMail(row) {
     try {
+      const html = await htmlFor(row);
       // The company's own mail server when SMTP is set; otherwise Resend.
       if (env.SMTP_HOST && !env.RESEND_API_KEY) {
-        await smtpSend(env, { to: row.to_email, cc: ccList(row.cc), subject: row.subject, text: row.body, attachments: row.attachments });
+        await smtpSend(env, { to: row.to_email, cc: ccList(row.cc), subject: row.subject, text: row.body, html, attachments: row.attachments });
         await db
           .prepare("UPDATE email_outbox SET status='sent',sent_at=? WHERE id=?")
           .run(new Date(clock()).toISOString(), row.id);
@@ -33,6 +75,8 @@ export function createNotifier(app, env = process.env) {
           ...(ccList(row.cc).length ? { cc: ccList(row.cc) } : {}),
           subject: row.subject,
           text: row.body,
+          ...(html ? { html } : {}),
+          ...(env.MAIL_REPLY_TO ? { reply_to: env.MAIL_REPLY_TO } : {}),
           ...(row.attachments ? { attachments: row.attachments } : {}),
         }),
       });
@@ -41,9 +85,10 @@ export function createNotifier(app, env = process.env) {
         .prepare("UPDATE email_outbox SET status='sent',sent_at=? WHERE id=?")
         .run(new Date(clock()).toISOString(), row.id);
     } catch (e) {
-      await db
-        .prepare("UPDATE email_outbox SET status='failed',error=? WHERE id=?")
-        .run(String(e.message).slice(0, 300), row.id);
+      // Recording the failure must not itself throw (for example while the server shuts down).
+      await Promise.resolve()
+        .then(() => db.prepare("UPDATE email_outbox SET status='failed',error=? WHERE id=?").run(String(e.message).slice(0, 300), row.id))
+        .catch((err) => console.error("Could not record a failed email:", err.message));
     }
   }
 
@@ -75,7 +120,7 @@ export function createNotifier(app, env = process.env) {
   async function resumeQueue() {
     if (!mailConfigured()) return 0;
     const rows = await db
-      .prepare("SELECT id,to_email,cc,subject,body FROM email_outbox WHERE status='pending' AND created_at>? ORDER BY id LIMIT 20000")
+      .prepare("SELECT id,company_id,to_email,cc,subject,body FROM email_outbox WHERE status='pending' AND created_at>? ORDER BY id LIMIT 20000")
       .all(new Date(clock() - 86400000).toISOString());
     for (const r of rows) dispatch(r);
     return rows.length;
@@ -94,7 +139,7 @@ export function createNotifier(app, env = process.env) {
           .run(companyId, to, copies, subject, body, new Date(clock()).toISOString())
       ).lastInsertRowid,
     );
-    dispatch({ id: outbox, to_email: to, cc: copies, subject, body, attachments });
+    dispatch({ id: outbox, company_id: companyId, to_email: to, cc: copies, subject, body, attachments });
     return true;
   }
 
@@ -125,7 +170,7 @@ export function createNotifier(app, env = process.env) {
             )
             .all(...people.flatMap((u) => [n.companyId, u.email, subject, body, at]));
           // Not awaited: the request should not wait on the mail provider.
-          for (const r of rows) dispatch({ id: r.id, to_email: r.to_email, subject, body });
+          for (const r of rows) dispatch({ id: r.id, company_id: n.companyId, to_email: r.to_email, subject, body });
         }
       }
       // Text messages for the alerts that matter most, when a provider is set up.
