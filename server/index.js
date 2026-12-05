@@ -563,6 +563,18 @@ export function createApp({
   });
   return { server, db, app };
 }
+// After a host move the old address keeps forwarding installed phone apps (RELAY_TO there).
+// A free Render instance sleeps after 15 idle minutes, so the first phone request would wait
+// up to a minute. KEEP_WARM_URL (the old address's /health) is called every 10 minutes so the
+// forwarder stays awake. Remove it once every phone has the app built with the new address.
+export function keepWarm(url, { every = 10 * 60_000, fetchImpl = fetch } = {}) {
+  if (!url) return null;
+  const ping = () =>
+    fetchImpl(url, { signal: AbortSignal.timeout(90_000) }).catch((e) => console.error("Keep-warm:", e.message));
+  void ping();
+  return setInterval(ping, every).unref();
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url) && process.env.RELAY_TO) {
   // Relay mode (see relay.js): no database, no jobs; traffic goes on to RELAY_TO.
   const relay = createRelay(process.env.RELAY_TO, { clientIp: (req) => clientIp(req) });
@@ -590,6 +602,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.env.RELAY_TO) 
   scheduleTicketEscalation(app);
   scheduleFnfMails(app);
   scheduleNoPunchMails(app);
+  keepWarm(process.env.KEEP_WARM_URL);
   server.listen(Number(process.env.PORT) || 3000, "0.0.0.0", () =>
     console.log(`HRMS listening on port ${process.env.PORT || 3000}`),
   );

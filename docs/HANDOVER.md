@@ -120,6 +120,7 @@ docs/                      OPERATIONS, PILOT, ROADMAP, COMPARISON, PROPOSAL-MATC
 | `AI_PROVIDER`, `AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY`, `AI_TIMEOUT_MS` | not set (optional) | AI in hiring: resume read, test writing and marking, interview questions, Write with AI. `AI_PROVIDER=local` with `AI_BASE_URL` (e.g. `https://<tunnel>/v1`) and `AI_MODEL` (e.g. `qwen2.5:7b`) uses a free model on an office PC running Ollama; `AI_PROVIDER=claude` uses `ANTHROPIC_API_KEY` (paid per use). Unset: hiring uses the keyword ATS score and HR-written tests. See "Free local AI" below. |
 | `S3_*` | recommended before full launch | file storage for selfies, photos, documents (`docs/LAUNCH-5000.md`) |
 | `AUM_FEED_URL`, `AUM_FEED_TOKEN` | not set | branch AUM from the loan system for salary-by-branch |
+| `KEEP_WARM_URL` | set on Railway (`https://hrms-hfsr.onrender.com/health`) | pinged every 10 minutes so the free Render forwarder never sleeps (otherwise the first phone request after 15 idle minutes waits up to a minute). Remove it together with the Render service. |
 | `RELAY_TO` | empty on Railway; set on the old Render service | when set, the server becomes a relay to that address: no database, no jobs, phone API calls forwarded, pages redirected (`server/relay.js`). For a future move (e.g. to AWS), set it on the old host so installed phone apps keep working until they are rebuilt with the new address. |
 | `FIELD_FORCE`, `WHATSAPP_*`, `SSO_*`, `FF_CALL_*` | optional | see `docs/OPERATIONS.md` and `server/field-force/README.md` |
 
