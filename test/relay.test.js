@@ -76,3 +76,14 @@ test("only a correctly signed relay IP is trusted", () => {
   assert.equal(shouldForward({ url: "/", headers: {} }), false);
   assert.equal(shouldForward({ url: "/api/x", headers: { origin: "https://a" } }), false);
 });
+
+test("keep-warm pings the old address straight away and then on a timer", async () => {
+  const { keepWarm } = await import("../server/index.js");
+  assert.equal(keepWarm(""), null, "off when not set");
+  const calls = [];
+  const timer = keepWarm("https://old.example.test/health", { every: 20, fetchImpl: async (u) => calls.push(u) });
+  await new Promise((r) => setTimeout(r, 70));
+  clearInterval(timer);
+  assert.ok(calls.length >= 3, `pinged ${calls.length} times`);
+  assert.equal(calls[0], "https://old.example.test/health");
+});
