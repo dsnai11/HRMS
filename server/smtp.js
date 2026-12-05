@@ -1,5 +1,5 @@
 // Sending mail through the company's own mail server (SMTP), with no extra packages.
-// Settings (Render → Environment):
+// Settings (Railway → Variables):
 //   SMTP_HOST      e.g. smtp.gmail.com, smtp.office365.com, smtp.zoho.in, mail.lifc.in
 //   SMTP_PORT      587 (STARTTLS, the usual one) or 465 (TLS from the start); default 587
 //   SMTP_USER      the mailbox login, usually the full email address
@@ -7,6 +7,7 @@
 //   MAIL_FROM      the sender, e.g. "Laxmi HRMS <hrms@lifc.in>" (often must be the same mailbox)
 //   SMTP_SECURE    optional: "true" forces TLS from the start, "false" forces STARTTLS
 //   SMTP_TLS_REJECT_UNAUTHORIZED  optional: "false" accepts a self-signed server certificate
+//   MAIL_REPLY_TO  optional: where replies go, e.g. hr@lifc.in (otherwise to MAIL_FROM)
 // The password is only ever sent over an encrypted connection.
 import net from "node:net";
 import tls from "node:tls";
@@ -24,20 +25,34 @@ const wrap = (s) => s.replace(/.{1,76}/g, "$&\r\n");
 const header = (s) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(s)}?=`);
 const TYPES = { pdf: "application/pdf", ics: "text/calendar", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", csv: "text/csv" };
 
-/** The full message text (headers and body), with attachments as a multipart message. */
-export function buildMessage({ from, to, cc = [], subject, text, attachments = [] }) {
+/**
+ * The full message text (headers and body). With html, the message carries both a plain-text and
+ * an HTML version (multipart/alternative): each mail program shows the best one it can. With
+ * attachments, that sits inside a multipart/mixed message alongside the files.
+ */
+export function buildMessage({ from, to, cc = [], subject, text, html, attachments = [], replyTo }) {
   const host = addressOf(from).split("@")[1] || "localhost";
   const head = [
     `From: ${from}`,
     `To: ${to}`,
     ...(cc.length ? [`Cc: ${cc.join(", ")}`] : []),
+    ...(replyTo ? [`Reply-To: ${replyTo}`] : []),
     `Subject: ${header(subject)}`,
     `Date: ${new Date().toUTCString()}`,
     `Message-ID: <${randomBytes(12).toString("hex")}@${host}>`,
     "MIME-Version: 1.0",
+    // An automatic message: out-of-office replies and auto-forwards should not answer it.
+    "Auto-Submitted: auto-generated",
+    "X-Auto-Response-Suppress: All",
   ];
-  const textPart = ["Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrap(b64(text || ""))];
-  if (!attachments.length) return [...head, ...textPart].join("\r\n");
+  const textPart = ["Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrap(b64(text || ""))].join("\r\n");
+  let body = textPart;
+  if (html) {
+    const alt = `hrms-alt-${randomBytes(10).toString("hex")}`;
+    const htmlPart = ["Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrap(b64(html))].join("\r\n");
+    body = [`Content-Type: multipart/alternative; boundary="${alt}"`, "", `--${alt}`, textPart, `--${alt}`, htmlPart, `--${alt}--`, ""].join("\r\n");
+  }
+  if (!attachments.length) return [...head, body].join("\r\n");
   const boundary = `hrms-${randomBytes(10).toString("hex")}`;
   const parts = attachments.map((a) => {
     const name = String(a.filename || "file").replace(/["\r\n]/g, "_");
@@ -49,7 +64,7 @@ export function buildMessage({ from, to, cc = [], subject, text, attachments = [
     `Content-Type: multipart/mixed; boundary="${boundary}"`,
     "",
     `--${boundary}`,
-    textPart.join("\r\n"),
+    body,
     ...parts.map((p) => `--${boundary}\r\n${p}`),
     `--${boundary}--`,
     "",
@@ -57,7 +72,7 @@ export function buildMessage({ from, to, cc = [], subject, text, attachments = [
 }
 
 /** Sends one message; resolves when the server accepts it, rejects with the server's reason. */
-export async function smtpSend(env, { to, cc = [], subject, text, attachments }) {
+export async function smtpSend(env, { to, cc = [], subject, text, html, attachments }) {
   const port = Number(env.SMTP_PORT) || 587;
   const secure = env.SMTP_SECURE ? env.SMTP_SECURE === "true" : port === 465;
   const host = env.SMTP_HOST;
@@ -138,7 +153,7 @@ export async function smtpSend(env, { to, cc = [], subject, text, attachments })
     for (const c of cc) await say(`RCPT TO:<${addressOf(c)}>`, [250, 251], "a copy (Cc) recipient");
     await say("DATA", [354], "the message");
     // A line starting with "." is doubled so it is not read as the end of the message.
-    const msg = buildMessage({ from: env.MAIL_FROM, to, cc, subject, text, attachments }).replace(/\r\n\./g, "\r\n..");
+    const msg = buildMessage({ from: env.MAIL_FROM, to, cc, subject, text, html, attachments, replyTo: env.MAIL_REPLY_TO }).replace(/\r\n\./g, "\r\n..");
     await say(`${msg}\r\n.`, [250], "the message");
     socket.write("QUIT\r\n");
   } finally {
