@@ -66,6 +66,8 @@ import { registerSalaryAllocation, scheduleSalaryAllocation } from "./salary-all
 import { registerOptionalHolidays } from "./routes/optional-holidays.js";
 import { registerBranding } from "./routes/branding.js";
 import { registerMapTiles } from "./routes/map-tiles.js";
+import { registerMeetings } from "./routes/meetings.js";
+import { registerRecruiterScorecard } from "./routes/recruiter-scorecard.js";
 import { registerCompetencies } from "./routes/competencies.js";
 import { registerTrainingSessions } from "./routes/training-sessions.js";
 import { registerSso } from "./routes/sso.js";
@@ -344,6 +346,8 @@ export function createApp({
     registerOptionalHolidays,
     registerBranding,
     registerMapTiles,
+    registerMeetings,
+    registerRecruiterScorecard,
     registerCompetencies,
     registerTrainingSessions,
     registerSso,
@@ -604,6 +608,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.env.RELAY_TO) 
   scheduleTicketEscalation(app);
   scheduleFnfMails(app);
   scheduleNoPunchMails(app);
+  // Interview reminders with the meeting link, about an hour before (checked every 5 minutes).
+  setInterval(() => app.sendInterviewReminders?.().catch((e) => console.error("Interview reminders:", e.message)), 5 * 60000).unref();
   keepWarm(process.env.KEEP_WARM_URL);
   server.listen(Number(process.env.PORT) || 3000, "0.0.0.0", () =>
     console.log(`HRMS listening on port ${process.env.PORT || 3000}`),

@@ -31,6 +31,7 @@ export function actionLabel(url) {
   if (/\/verify\.html/.test(u)) return "Verify the certificate";
   if (/\/api\/learning\/media\//.test(u)) return "Watch the video";
   if (/\.ics(\?|$)/.test(u)) return "Add to calendar";
+  if (/meet\.google\.com|teams\.microsoft\.com|teams\.live\.com|zoom\.us\/j|meet\.jit\.si/.test(u)) return "Join the interview";
   return "Open link";
 }
 

@@ -33,6 +33,11 @@ export function interviewIcs({
   location,
   organizer,
   now = Date.now(),
+  // A later version of the same invite (same uid, higher sequence) replaces it in the
+  // calendar; cancelled removes it.
+  sequence = 0,
+  cancelled = false,
+  url,
 }) {
   const end = new Date(Date.parse(start) + minutes * 60000);
   return (
@@ -41,15 +46,18 @@ export function interviewIcs({
       "VERSION:2.0",
       "PRODID:-//HRMS//Interview//EN",
       "CALSCALE:GREGORIAN",
-      "METHOD:PUBLISH",
+      cancelled ? "METHOD:CANCEL" : "METHOD:PUBLISH",
       "BEGIN:VEVENT",
       `UID:${uid}`,
       `DTSTAMP:${stamp(now)}`,
+      `SEQUENCE:${sequence}`,
+      cancelled ? "STATUS:CANCELLED" : "STATUS:CONFIRMED",
       `DTSTART:${stamp(start)}`,
       `DTEND:${stamp(end)}`,
       `SUMMARY:${esc(summary)}`,
       description ? `DESCRIPTION:${esc(description)}` : null,
       location ? `LOCATION:${esc(location)}` : null,
+      url ? `URL:${url}` : null,
       organizer
         ? `ORGANIZER;CN=${esc(organizer)}:mailto:noreply@invalid`
         : null,

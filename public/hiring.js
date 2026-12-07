@@ -131,9 +131,9 @@ async function hiringTabHtml(tab) {
       api("/admin/openings"),
       api("/admin/recruitment/summary"),
     ]);
-    return `${requisitionsCard(rows)}${careersCard()}<div class="stats"><div class="stat"><div class="stat-label">Open positions</div><div class="stat-value">${summary.open_positions}</div></div>${["applied", "screening", "interview", "offer", "hired"].map((s) => `<div class="stat"><div class="stat-label">${STAGE[s]}</div><div class="stat-value">${summary.stages[s] ?? 0}</div></div>`).join("")}</div><div class="card"><div class="card-head"><div><h2>Job openings</h2></div><div class="actions"><button class="secondary" id="job-boards">Job boards</button><button id="new-opening">New opening</button></div></div>${
+    return `${requisitionsCard(rows)}${careersCard()}<div class="stats"><div class="stat"><div class="stat-label">Open positions</div><div class="stat-value">${summary.open_positions}</div></div>${["applied", "screening", "interview", "offer", "hired"].map((s) => `<div class="stat"><div class="stat-label">${STAGE[s]}</div><div class="stat-value">${summary.stages[s] ?? 0}</div></div>`).join("")}</div><div class="card"><div class="card-head"><div><h2>Job openings</h2></div><div class="actions"><button class="secondary" id="job-boards">Job boards</button> <button class="secondary" id="video-meet">Video interviews</button><button id="new-opening">New opening</button></div></div>${
       rows.length
-        ? `<div class="table-wrap"><table><thead><tr><th>Title</th><th>Department</th><th>Positions</th><th>In process</th><th>Filled</th><th>Status</th><th></th></tr></thead><tbody>${rows.map((o) => `<tr><td>${esc(o.title)}<small>${esc(o.branch_name || "")}${o.hiring_manager_name ? ` · ${esc(o.hiring_manager_name)}` : ""}</small></td><td>${esc(o.department_name || "—")}</td><td>${o.positions}</td><td>${o.in_process}</td><td>${o.filled}</td><td><span class="pill ${o.status === "open" ? "" : "neutral"}">${esc(o.status.replace("_", " "))}</span>${o.published ? ' <span class="pill">Public</span>' : ""}${o.approval_status === "pending_approval" ? ' <span class="pill neutral">Needs approval</span>' : ""}</td><td><button class="secondary" data-opening="${o.id}" data-status="${o.status}">${o.status === "open" ? "Close" : "Reopen"}</button> <button class="ghost" data-add-cand="${o.id}">Add candidate</button> <button class="ghost" data-opening-details="${o.id}">Details</button> <button class="ghost" data-posting="${o.id}">Posting text</button> <button class="ghost" data-apply-link="${o.id}" data-title="${esc(o.title)}" data-published="${o.published ? 1 : 0}" data-approved="${o.approval_status === "approved" ? 1 : 0}" data-status="${o.status}" data-closing="${esc(o.closing_date || "")}">Apply link</button> <button class="ghost" data-automation="${o.id}">Automation${o.auto_pipeline ? " ✓" : ""}</button>${o.published && o.status === "open" ? ` <button class="ghost" data-boards="${o.id}">Post to job boards</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+        ? `<div class="table-wrap"><table><thead><tr><th>Title</th><th>Department</th><th>Positions</th><th>In process</th><th>Filled</th><th>Status</th><th></th></tr></thead><tbody>${rows.map((o) => `<tr><td>${esc(o.title)}<small>${esc(o.branch_name || "")}${o.hiring_manager_name ? ` · ${esc(o.hiring_manager_name)}` : ""}${o.recruiter_name ? ` · Recruiter: ${esc(o.recruiter_name)}` : ""}</small></td><td>${esc(o.department_name || "—")}</td><td>${o.positions}</td><td>${o.in_process}</td><td>${o.filled}</td><td><span class="pill ${o.status === "open" ? "" : "neutral"}">${esc(o.status.replace("_", " "))}</span>${o.published ? ' <span class="pill">Public</span>' : ""}${o.approval_status === "pending_approval" ? ' <span class="pill neutral">Needs approval</span>' : ""}</td><td><button class="secondary" data-opening="${o.id}" data-status="${o.status}">${o.status === "open" ? "Close" : "Reopen"}</button> <button class="ghost" data-add-cand="${o.id}">Add candidate</button> <button class="ghost" data-opening-details="${o.id}">Details</button> <button class="ghost" data-posting="${o.id}">Posting text</button> <button class="ghost" data-apply-link="${o.id}" data-title="${esc(o.title)}" data-published="${o.published ? 1 : 0}" data-approved="${o.approval_status === "approved" ? 1 : 0}" data-status="${o.status}" data-closing="${esc(o.closing_date || "")}">Apply link</button> <button class="ghost" data-automation="${o.id}">Automation${o.auto_pipeline ? " ✓" : ""}</button>${o.published && o.status === "open" ? ` <button class="ghost" data-boards="${o.id}">Post to job boards</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
         : empty("No openings", "Create an opening, then add candidates to it.")
     }</div>`;
   }
@@ -226,6 +226,7 @@ async function hiringWire(tab) {
     each("[data-automation]", (b) => automationDialog(Number(b.dataset.automation)));
     each("[data-boards]", (b) => busy(b, () => postToBoards(Number(b.dataset.boards))));
     on("#job-boards", () => jobBoardsDialog(activeCompany || me.company_id));
+    on("#video-meet", videoMeetDialog);
   } else if (tab === "candidates") {
     on("#new-cand", () => candidateDialogNew(null));
     each("[data-cand]", (b) => candidateView(Number(b.dataset.cand)));
@@ -313,7 +314,7 @@ async function openingDialog() {
     await Promise.all([api("/admin/org"), peopleList()]);
   dialog(
     "New opening",
-    `${input("title", "Title", "", "required maxlength=100")}<label>Department<select name="department_id">${options(deps, null)}</select></label><label>Branch<select name="branch_id">${options(branches, null)}</select></label><label>Designation<select name="designation_id">${options(desigs, null)}</select></label>${input("positions", "Positions", 1, 'type="number" min="1" max="500"')}<label>Hiring manager<select name="hiring_manager_id">${options(people, null)}</select></label>${sel("employment_type", "Employment type", Object.entries(EMPLOYMENT))}<label class="full">Job description (the ATS score compares resumes with this)<textarea name="description" rows="5" maxlength="4000" minlength="30" required placeholder="What the person will do, tools and knowledge needed"></textarea></label>${input("qualifications", "Qualification needed", "", 'maxlength=1000 placeholder="e.g. B.Com graduate"')}${input("min_experience_years", "Minimum experience (years)", "", 'type="number" min="0" max="60" step="0.5"')}<label class="full">Skills needed, separated by commas<input name="skills" maxlength="600" placeholder="e.g. Tally, GST, Excel"></label>${input("closing_date", "Last date to apply", "", 'type="date"')}<label class="check full"><input type="checkbox" name="published" checked> Create a public apply link (show on the careers page)</label>`,
+    `${input("title", "Title", "", "required maxlength=100")}<label>Department<select name="department_id">${options(deps, null)}</select></label><label>Branch<select name="branch_id">${options(branches, null)}</select></label><label>Designation<select name="designation_id">${options(desigs, null)}</select></label>${input("positions", "Positions", 1, 'type="number" min="1" max="500"')}<label>Hiring manager<select name="hiring_manager_id">${options(people, null)}</select></label><label>Recruiter (credited with the hires)<select name="recruiter_id">${options(people, me.id)}</select></label>${sel("employment_type", "Employment type", Object.entries(EMPLOYMENT))}<label class="full">Job description (the ATS score compares resumes with this)<textarea name="description" rows="5" maxlength="4000" minlength="30" required placeholder="What the person will do, tools and knowledge needed"></textarea></label>${input("qualifications", "Qualification needed", "", 'maxlength=1000 placeholder="e.g. B.Com graduate"')}${input("min_experience_years", "Minimum experience (years)", "", 'type="number" min="0" max="60" step="0.5"')}<label class="full">Skills needed, separated by commas<input name="skills" maxlength="600" placeholder="e.g. Tally, GST, Excel"></label>${input("closing_date", "Last date to apply", "", 'type="date"')}<label class="check full"><input type="checkbox" name="published" checked> Create a public apply link (show on the careers page)</label>`,
     async (b) => {
       const body = {
         title: b.title,
@@ -326,6 +327,7 @@ async function openingDialog() {
         "branch_id",
         "designation_id",
         "hiring_manager_id",
+        "recruiter_id",
       ])
         if (b[k]) body[k] = Number(b[k]);
       if (b.qualifications) body.qualifications = b.qualifications;
@@ -430,7 +432,7 @@ async function candidateView(id) {
             )}<button class="secondary" id="sched">Schedule interview</button>${offer ? "" : '<button class="secondary" id="new-offer">Make an offer</button>'}<button class="ghost" id="reject">Reject</button></div>`
         : ""
     }
-    <h3>Interviews</h3>${c.interviews.length ? '<div class="actions"><button class="ghost" id="scorecard">Timeline and scorecard</button></div>' : ""}${c.interviews.length ? c.interviews.map((i) => `<div class="activity"><strong>${esc(i.round_name)}</strong> · ${esc(i.interviewer_name)} · ${new Date(i.scheduled_at).toLocaleString("en-IN")} · ${esc(i.status)}${i.rating ? `<br><small>${i.rating}/5 · ${REC[i.recommendation]} · ${esc(i.feedback || "")}</small>` : ""}${i.status === "scheduled" ? ` <button class="ghost" data-cancel-iv="${i.id}">Cancel</button>` : ""}</div>`).join("") : '<p class="muted">None yet.</p>'}
+    <h3>Interviews</h3>${c.interviews.length ? '<div class="actions"><button class="ghost" id="scorecard">Timeline and scorecard</button></div>' : ""}${c.interviews.length ? c.interviews.map((i) => `<div class="activity"><strong>${esc(i.round_name)}</strong> · ${esc(i.interviewer_name)} · ${new Date(i.scheduled_at).toLocaleString("en-IN")} · ${esc(i.status)}${i.rating ? `<br><small>${i.rating}/5 · ${REC[i.recommendation]} · ${esc(i.feedback || "")}</small>` : ""}${i.status === "scheduled" && (i.meeting_url || /^https?:\/\//.test(i.location || "")) ? ` <a class="button ghost" target="_blank" rel="noopener" href="${esc(i.meeting_url || i.location)}">Join</a>` : ""}${i.status === "scheduled" ? ` <button class="ghost" data-move-iv="${i.id}" data-at="${esc(i.scheduled_at)}">Move</button> <button class="ghost" data-cancel-iv="${i.id}">Cancel</button>` : ""}</div>`).join("") : '<p class="muted">None yet.</p>'}
     <h3>Offers</h3>${c.offers.length ? c.offers.map((o) => `<div class="activity"><strong>${esc(o.designation)}</strong> · ${inr(o.monthly_gross)} a month · joins ${fmtDate(o.joining_date)} · ${OFFER_STATUS[o.status]}<br>${o.status === "draft" ? `<button class="ghost" data-offer="${o.id}" data-st="sent">Mark as sent</button>` : ""}${o.status === "sent" ? `<button class="ghost" data-offer="${o.id}" data-st="accepted">Accepted</button><button class="ghost" data-offer="${o.id}" data-st="declined">Declined</button>` : ""}${["draft", "sent", "accepted"].includes(o.status) && !c.user_id ? `<button class="ghost" data-offer="${o.id}" data-st="withdrawn">Withdraw</button>` : ""} <a class="button secondary" href="/letter.html?type=offer&id=${o.id}" target="_blank" rel="noopener">Offer letter</a></div>`).join("") : '<p class="muted">None yet.</p>'}
     ${pre ? preboardingPanel(pre) : ""}${credit && !c.user_id ? creditPanelHtml(credit) : ""}
     ${offer?.status === "accepted" && !c.user_id ? '<div class="actions spaced"><button id="hire">Hire and create the employee</button></div>' : ""}
@@ -468,13 +470,33 @@ async function candidateView(id) {
     (b) =>
       (b.onclick = () =>
         busy(b, async () => {
-          await api(
+          if (!confirm("Cancel this interview round? The candidate, the panel, the hiring manager and HR are told, and the meeting is removed from calendars.")) return;
+          const r = await api(
             `/admin/interviews/${b.dataset.cancelIv}`,
             { status: "cancelled" },
             "PATCH",
           );
+          notice(r.meeting_problem || "Cancelled. Everyone involved has been told.", Boolean(r.meeting_problem));
           await reopen();
         })),
+  );
+  document.querySelectorAll("dialog [data-move-iv]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        const local = (iso) => {
+          const d = new Date(iso);
+          return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+        };
+        dialog(
+          "Move the interview",
+          `${input("scheduled_at", "New date and time", local(b.dataset.at), 'type="datetime-local" required')}<p class="muted full">The whole panel round moves. The candidate, the panel, the hiring manager and HR get the new time and an updated calendar invite. A Google Meet link stays the same.</p>`,
+          async (f) => {
+            const r = await api(`/admin/interviews/${b.dataset.moveIv}`, { scheduled_at: new Date(f.scheduled_at).toISOString() }, "PATCH");
+            notice(r.meeting_problem || "Moved. Everyone involved has the new time.", Boolean(r.meeting_problem));
+            await reopen();
+          },
+        );
+      }),
   );
   document.querySelectorAll("dialog [data-offer]").forEach(
     (b) =>

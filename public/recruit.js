@@ -51,7 +51,7 @@ async function recruitTabHtml(tab) {
     )}${stat("Avg days to hire", a.avg_days_to_hire)}${stat("Avg days to fill", a.avg_days_to_fill)}${stat("Days to first interview", a.avg_days_to_first_interview)}${stat("Offer acceptance", a.offer_acceptance_rate == null ? null : `${a.offer_acceptance_rate}%`)}${stat("Requisitions waiting", a.pending_requisitions)}</div>
     <div class="card"><h2>Hiring funnel</h2><svg class="funnel" viewBox="0 0 600 ${a.funnel.length * 36}" role="img" aria-label="Hiring funnel">${a.funnel.map((f, i) => `<text x="0" y="${i * 36 + 22}" class="funnel-label">${f.stage}</text><rect x="110" y="${i * 36 + 6}" width="${Math.max((f.count / max) * 420, 2)}" height="22" rx="4" class="funnel-bar"/><text x="${116 + (f.count / max) * 420}" y="${i * 36 + 22}" class="funnel-label">${f.count}</text>`).join("")}</svg></div>
     <div class="card"><h2>Source of hire</h2>${a.sources.length ? `<div class="table-wrap"><table><thead><tr><th>Source</th><th>Candidates</th><th>Hired</th></tr></thead><tbody>${a.sources.map((s) => `<tr><td>${esc(s.source)}</td><td>${s.candidates}</td><td>${s.hired}</td></tr>`).join("")}</tbody></table></div>` : empty("No data", "Sources appear as candidates are added.")}</div>
-    <div class="card"><h2>Open positions</h2>${a.open_positions.length ? `<div class="table-wrap"><table><thead><tr><th>Role</th><th>Days open</th><th>Positions</th><th>In process</th><th>Filled</th></tr></thead><tbody>${a.open_positions.map((o) => `<tr><td>${esc(o.title)}</td><td>${o.days_open}</td><td>${o.positions}</td><td>${o.candidates}</td><td>${o.filled}</td></tr>`).join("")}</tbody></table></div>` : empty("Nothing open", "Open positions appear here.")}</div>${await interviewAnalyticsHtml()}`;
+    <div class="card"><h2>Open positions</h2>${a.open_positions.length ? `<div class="table-wrap"><table><thead><tr><th>Role</th><th>Days open</th><th>Positions</th><th>In process</th><th>Filled</th></tr></thead><tbody>${a.open_positions.map((o) => `<tr><td>${esc(o.title)}</td><td>${o.days_open}</td><td>${o.positions}</td><td>${o.candidates}</td><td>${o.filled}</td></tr>`).join("")}</tbody></table></div>` : empty("Nothing open", "Open positions appear here.")}</div>${await recruiterScorecardHtml()}${await interviewAnalyticsHtml()}`;
   }
   if (tab === "questions") return await questionBankHtml();
   if (tab === "credit") return await creditTabHtml();
@@ -60,6 +60,7 @@ async function recruitTabHtml(tab) {
 }
 
 async function recruitWire(tab) {
+  if (tab === "insights") recruiterScorecardWire();
   if (tab === "board") {
     document.querySelector("#board-opening").onchange = (e) => {
       boardOpening = e.target.value;
@@ -238,10 +239,11 @@ function recruitOpeningsWire() {
   });
 }
 async function openingDetailsDialog(id) {
-  const o = (await api("/admin/openings")).find((x) => x.id === id);
+  const [openings, people] = await Promise.all([api("/admin/openings"), peopleList()]);
+  const o = openings.find((x) => x.id === id);
   dialog(
     `Details · ${o.title}`,
-    `<label class="full">Job description (the ATS score compares resumes with this)<textarea name="description" rows="5" maxlength="4000">${esc(o.description || "")}</textarea></label>${input("qualifications", "Qualifications", o.qualifications || "", "maxlength=1000")}${input("location", "Location", o.location || "", "maxlength=120")}${input("min_experience_years", "Minimum experience (years)", o.min_experience_years ?? "", 'type="number" min="0" max="60" step="0.5"')}${input("closing_date", "Closing date", o.closing_date || "", 'type="date"')}${input("salary_min", "Pay from (₹ a year)", o.salary_min ?? "", 'type="number" min="0"')}${input("salary_max", "Pay up to (₹ a year)", o.salary_max ?? "", 'type="number" min="0"')}<label class="full">Skills needed, separated by commas<input name="skills" value="${esc(JSON.parse(o.skills || "[]").join(", "))}" maxlength="600"></label>${input("min_score", "ATS benchmark (%): automation sends those at or above it to the test", o.min_score, 'type="number" min="0" max="100"')}<label class="check"><input type="checkbox" name="published" ${o.published ? "checked" : ""} ${o.approval_status === "approved" ? "" : "disabled"}> Show on the careers page</label>`,
+    `<label>Recruiter (credited with the hires)<select name="recruiter_id">${options(people, o.recruiter_id)}</select></label><label class="full">Job description (the ATS score compares resumes with this)<textarea name="description" rows="5" maxlength="4000">${esc(o.description || "")}</textarea></label>${input("qualifications", "Qualifications", o.qualifications || "", "maxlength=1000")}${input("location", "Location", o.location || "", "maxlength=120")}${input("min_experience_years", "Minimum experience (years)", o.min_experience_years ?? "", 'type="number" min="0" max="60" step="0.5"')}${input("closing_date", "Closing date", o.closing_date || "", 'type="date"')}${input("salary_min", "Pay from (₹ a year)", o.salary_min ?? "", 'type="number" min="0"')}${input("salary_max", "Pay up to (₹ a year)", o.salary_max ?? "", 'type="number" min="0"')}<label class="full">Skills needed, separated by commas<input name="skills" value="${esc(JSON.parse(o.skills || "[]").join(", "))}" maxlength="600"></label>${input("min_score", "ATS benchmark (%): automation sends those at or above it to the test", o.min_score, 'type="number" min="0" max="100"')}<label class="check"><input type="checkbox" name="published" ${o.published ? "checked" : ""} ${o.approval_status === "approved" ? "" : "disabled"}> Show on the careers page</label>`,
     async (f) => {
       const num = (v) => (v === "" ? null : Number(v));
       await api(
@@ -257,6 +259,7 @@ async function openingDetailsDialog(id) {
           skills: f.skills,
           min_score: Number(f.min_score || 0),
           published: "published" in f,
+          ...(f.recruiter_id ? { recruiter_id: Number(f.recruiter_id) } : {}),
         },
         "PATCH",
       );
@@ -394,7 +397,7 @@ async function interviewScheduleDialog(candidateId, onDone) {
         ["phone", "Phone"],
         ["video", "Video"],
       ],
-    )}${input("duration_minutes", "Minutes", 60, 'type="number" min="10" max="480"')}<label class="full">Place or meeting link<input name="location" maxlength="300"></label><fieldset class="full"><legend>Panel (choose one or more)</legend><div class="panel-pick">${people.map((p) => `<label class="check"><input type="checkbox" name="iv_${p.id}"> ${esc(p.name)}${p.employee_code ? ` (${esc(p.employee_code)})` : ""}</label>`).join("")}</div></fieldset><p class="full muted">Four or five questions from your question bank for this department are chosen automatically. Panel members and the candidate get a calendar invite by email when email is set up.</p>`,
+    )}${input("duration_minutes", "Minutes", 60, 'type="number" min="10" max="480"')}<label class="full">Place or meeting link<input name="location" maxlength="300" placeholder="For Video, leave empty: a Google Meet link is made"></label><p class="muted full">Video interviews get a Google Meet link by themselves when Google Meet is connected (Openings → Video interviews). The candidate, the panel, the hiring manager and HR all get it by email with a calendar invite, and a reminder about an hour before.</p><fieldset class="full"><legend>Panel (choose one or more)</legend><div class="panel-pick">${people.map((p) => `<label class="check"><input type="checkbox" name="iv_${p.id}"> ${esc(p.name)}${p.employee_code ? ` (${esc(p.employee_code)})` : ""}</label>`).join("")}</div></fieldset><p class="full muted">Four or five questions from your question bank for this department are chosen automatically. Panel members and the candidate get a calendar invite by email when email is set up.</p>`,
     async (f) => {
       const ids = Object.keys(f)
         .filter((k) => k.startsWith("iv_"))
@@ -409,7 +412,10 @@ async function interviewScheduleDialog(candidateId, onDone) {
         location: f.location || undefined,
       });
       notice(
-        `Scheduled with ${ids.length} panel member(s). ${r.questions} suggested question(s) attached.`,
+        r.meeting_problem
+          ? `Scheduled, but: ${r.meeting_problem}`
+          : `Scheduled with ${ids.length} panel member(s)${r.meeting_url ? ", with a Google Meet link sent to everyone" : ""}. ${r.questions} suggested question(s) attached.`,
+        Boolean(r.meeting_problem),
       );
       await onDone?.();
     },
@@ -1080,4 +1086,79 @@ async function rmsPage(id) {
       },
     ),
   );
+}
+
+
+// ---- Google Meet for video interviews -------------------------------------------------------------
+async function videoMeetDialog() {
+  const m = await api("/admin/meetings");
+  const status = m.connected
+    ? `<p><span class="pill">Connected</span> Meetings are made by <strong>${esc(m.account_email || "the connected Google account")}</strong>${m.connected_at ? ` since ${fmtDate(m.connected_at.slice(0, 10))}` : ""}.</p>`
+    : `<p><span class="pill neutral">Not connected</span> Video interviews need a link typed in by hand.</p>`;
+  const problem = m.last_error ? `<p class="error-text">Last problem${m.last_error_at ? ` (${new Date(m.last_error_at).toLocaleString("en-IN")})` : ""}: ${esc(m.last_error)}</p>` : "";
+  const setup = m.ready
+    ? ""
+    : `<div class="card"><h3>One-time server setup</h3><p class="muted">The server still needs: <strong>${m.missing.map(esc).join(", ")}</strong>. In Google Cloud make an OAuth client (type "Web application") with this redirect address, then put its client ID and secret in Railway → Variables as GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.</p><input readonly value="${esc(m.redirect_uri)}"></div>`;
+  viewDialog(
+    "Video interviews · Google Meet",
+    `<p class="muted">When an interview's mode is Video and no link is typed in, the HRMS makes a Google Meet meeting in the connected account's calendar and sends the link to the candidate, the panel, the hiring manager and HR, with a calendar invite and a reminder about an hour before. Moving or cancelling the interview updates everyone. Use a company account (for example hr@…) rather than a personal one.</p>
+    ${status}${problem}${setup}
+    <div class="actions">${m.connected ? '<button class="secondary" id="meet-reconnect">Connect a different account</button> <button class="ghost" id="meet-off">Disconnect</button>' : `<button id="meet-connect" ${m.ready ? "" : "disabled"}>Connect Google Meet</button>`}</div>
+    <form id="meet-copy" class="filters"><label class="full">Also send every interview to (optional, e.g. hr@lifc.in)<input name="copy_email" type="email" maxlength="254" value="${esc(m.copy_email || "")}"></label><button class="secondary">Save</button></form>`,
+  );
+  const d = document.querySelector("dialog");
+  const connect = async () => {
+    const { url } = await api("/admin/meetings/google/start", {});
+    location.href = url;
+  };
+  d.querySelector("#meet-connect")?.addEventListener("click", () => connect().catch((e) => notice(e.message, true)));
+  d.querySelector("#meet-reconnect")?.addEventListener("click", () => connect().catch((e) => notice(e.message, true)));
+  d.querySelector("#meet-off")?.addEventListener("click", async () => {
+    if (!confirm("Disconnect Google Meet? New video interviews will need a link typed in by hand. Meetings already booked keep their links.")) return;
+    await api("/admin/meetings/google", undefined, "DELETE");
+    notice("Google Meet disconnected.");
+    d.close();
+  });
+  d.querySelector("#meet-copy").onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api("/admin/meetings", { copy_email: new FormData(e.target).get("copy_email") || null }, "PUT");
+      notice("Saved.");
+    } catch (err) {
+      notice(err.message, true);
+    }
+  };
+}
+
+// ---- recruiter scorecard (Recruitment insights) ----------------------------------------------------
+const scorecardRange = {};
+async function recruiterScorecardHtml() {
+  const q = new URLSearchParams(Object.entries(scorecardRange).filter(([, v]) => v));
+  const d = await api(`/admin/recruitment/recruiters?${q}`);
+  const pct = (v) => (v == null ? "—" : `${v}%`);
+  return `<div class="card" id="rs-card"><div class="card-head"><div><h2>Recruiter scorecard</h2><p class="muted">Who hires the most, and how well, from ${fmtDate(d.from)} to ${fmtDate(d.to)}. Each candidate counts for the recruiter of their opening (set under Details). "Stayed 90 days" counts hires who were still working 90 days after joining.</p></div><button class="secondary" id="rs-csv">Download (Excel)</button></div>
+    <form id="rs-form" class="filters">${input("from", "From", d.from, 'type="date"')}${input("to", "To", d.to, 'type="date"')}<button>Show</button></form>
+    ${
+      d.recruiters.length
+        ? `<div class="table-wrap"><table><thead><tr><th>Recruiter</th><th>Open openings</th><th>Candidates</th><th>Interviewed</th><th>Offers</th><th>Offer acceptance</th><th>Hires</th><th>Hire rate</th><th>Days to hire</th><th>Stayed 90 days</th></tr></thead><tbody>${d.recruiters
+            .map(
+              (r, i) =>
+                `<tr><td>${i === 0 && r.hires ? "🏆 " : ""}${esc(r.name)}${r.code ? `<small>${esc(r.code)}</small>` : ""}</td><td>${r.open_openings}</td><td>${r.candidates}</td><td>${r.interviewed}</td><td>${r.offers}</td><td>${pct(r.offer_acceptance)}</td><td><strong>${r.hires}</strong></td><td>${pct(r.hire_rate)}</td><td>${r.avg_days_to_hire ?? "—"}</td><td>${r.due_90 ? `${r.stayed_90} of ${r.due_90} (${pct(r.retention_90)})` : "—"}</td></tr>`,
+            )
+            .join("")}</tbody></table></div>`
+        : empty("No hiring in this period", "Recruiters appear as their openings get candidates.")
+    }</div>`;
+}
+function recruiterScorecardWire() {
+  const card = document.querySelector("#rs-card");
+  if (!card) return;
+  card.querySelector("#rs-form").onsubmit = (e) => {
+    e.preventDefault();
+    Object.assign(scorecardRange, Object.fromEntries(new FormData(e.target)));
+    render();
+  };
+  card.querySelector("#rs-csv").onclick = () => {
+    const f = Object.fromEntries(new FormData(card.querySelector("#rs-form")));
+    download(`/admin/recruitment/recruiters?${new URLSearchParams({ ...f, format: "csv" })}`, `Recruiter-scorecard-${f.from}-to-${f.to}.csv`).catch((e) => notice(e.message, true));
+  };
 }

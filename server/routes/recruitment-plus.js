@@ -46,6 +46,21 @@ export const DEFAULT_TEMPLATES = {
     subject: "Interview invitation: {{position}}",
     body: "Dear {{name}},\n\nWe would like to invite you for an interview for {{position}} at {{company}}.\n\n{{details}}\n\nPlease reply to confirm. All the best.\n\n{{company}}",
   },
+  interview_update: {
+    label: "Interview moved",
+    subject: "New time for your interview: {{position}}",
+    body: "Dear {{name}},\n\nYour interview for {{position}} at {{company}} has a new time.\n\n{{details}}\n\nThe attached calendar file updates it in your calendar. We are sorry for the change.\n\n{{company}}",
+  },
+  interview_cancelled: {
+    label: "Interview cancelled",
+    subject: "Interview cancelled: {{position}}",
+    body: "Dear {{name}},\n\nYour interview for {{position}} at {{company}} has been cancelled.\n\n{{details}}\n\nWe will contact you about the next step.\n\n{{company}}",
+  },
+  interview_reminder: {
+    label: "Interview reminder (about an hour before)",
+    subject: "Reminder: your interview for {{position}} starts soon",
+    body: "Dear {{name}},\n\nA reminder that your interview for {{position}} at {{company}} starts soon.\n\n{{details}}\n\nAll the best.\n\n{{company}}",
+  },
   rejection: {
     label: "Application not taken forward",
     subject: "Update on your application for {{position}}",
