@@ -251,10 +251,11 @@ test("question bank, panel interviews with suggested questions, invites, scoreca
     qs.filter((q) => q.interview_id === b).map((q) => q.question),
   );
 
-  // Invitations carry a calendar file for each panelist and the candidate.
+  // Invitations carry a calendar file for each panelist, the candidate and the HR person who
+  // booked it (here also the opening's recruiter).
   assert.equal(
     mails.filter((m) => m[4]?.[0]?.filename === "interview.ics").length,
-    3,
+    4,
   );
   const ics = Buffer.from(mails[0][4][0].content, "base64").toString();
   assert.match(ics, /BEGIN:VEVENT/);

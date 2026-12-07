@@ -212,6 +212,144 @@ export function registerInterviewsPlus(router, app) {
     return out;
   }
 
+  // ---- who hears about an interview round ----------------------------------------------------
+  // The panel, the candidate, and also the hiring manager, the opening's recruiter, the HR person
+  // who booked it and the company's copy address (Video interviews settings), each once.
+  async function roundPeople(companyId, opening, panelIds, bookedBy) {
+    const ids = [opening?.hiring_manager_id, opening?.recruiter_id, bookedBy].filter((id) => id && !panelIds.includes(id));
+    const others = [];
+    for (const id of new Set(ids)) {
+      const u = await db.prepare("SELECT id,name,email,active FROM users WHERE id=? AND company_id=?").get(id, companyId);
+      if (u?.active) others.push(u);
+    }
+    const copy = (await app.meetings?.copyEmail(companyId)) ?? null;
+    return { others, copy };
+  }
+
+  const KIND = {
+    scheduled: { subject: (n) => `Interview scheduled: ${n}`, head: "An interview has been booked.", template: "interview_call", notify: "Interview scheduled" },
+    rescheduled: { subject: (n) => `Interview moved: ${n}`, head: "This interview has a new time.", template: "interview_update", notify: "Interview moved" },
+    cancelled: { subject: (n) => `Interview cancelled: ${n}`, head: "This interview has been cancelled.", template: "interview_cancelled", notify: "Interview cancelled" },
+    reminder: { subject: (n) => `Reminder: interview with ${n}`, head: "This interview starts soon.", template: "interview_reminder", notify: "Interview soon" },
+  };
+  const MODE_WORDS = { in_person: "In person", phone: "Phone", video: "Video" };
+
+  /** Emails (with a calendar file) and portal alerts about one round to everyone involved. */
+  async function roundNotice(ids, kind, bookedBy = null) {
+    const k = KIND[kind];
+    const rows = await db
+      .prepare(`SELECT i.*,u.name person_name,u.email person_email,u.active person_active FROM interviews i JOIN users u ON u.id=i.interviewer_id WHERE i.id IN (${ids.map(() => "?").join(",")}) ORDER BY i.id`)
+      .all(...ids);
+    if (!rows.length) return;
+    const first = rows[0];
+    const companyId = first.company_id;
+    const c = await db.prepare("SELECT * FROM candidates WHERE id=?").get(first.candidate_id);
+    const opening = c.opening_id ? await db.prepare("SELECT * FROM job_openings WHERE id=?").get(c.opening_id) : null;
+    const company = await db.prepare("SELECT name FROM companies WHERE id=?").get(companyId);
+    const { others, copy } = await roundPeople(companyId, opening, rows.map((r) => r.interviewer_id), bookedBy);
+    const start = first.scheduled_at;
+    const minutes = first.duration_minutes ?? 60;
+    const when = new Date(start).toLocaleString("en-IN", { timeZone: app.timezone, dateStyle: "full", timeStyle: "short" });
+    const link = first.meeting_url || (/^https?:\/\//.test(first.location ?? "") ? first.location : null);
+    const mode = `${MODE_WORDS[first.mode] ?? first.mode}${first.meeting_url ? " (Google Meet)" : ""}`;
+    const place = link ? null : first.location;
+    const summary = `Interview: ${c.name}${opening ? ` (${opening.title})` : ""}`;
+    const cancelled = kind === "cancelled";
+    const ics = (uid, title) => [
+      {
+        filename: cancelled ? "interview-cancelled.ics" : "interview.ics",
+        content: Buffer.from(
+          interviewIcs({
+            uid: `${uid}@hrms`,
+            start,
+            minutes,
+            summary: title,
+            description: `${first.round_name} · ${mode}${link ? `\nJoin: ${link}` : ""}`,
+            location: link ?? place ?? "",
+            url: link ?? undefined,
+            organizer: company.name,
+            now: clock(),
+            sequence: first.invite_sequence ?? 0,
+            cancelled,
+          }),
+        ).toString("base64"),
+      },
+    ];
+    // The link on a line of its own becomes a "Join the interview" button in the email.
+    const details = [
+      `Candidate: ${c.name}`,
+      ...(opening ? [`Position: ${opening.title}`] : []),
+      `Round: ${first.round_name}`,
+      `When: ${when} (${minutes} minutes)`,
+      `Mode: ${mode}`,
+      ...(place ? [`Where: ${place}`] : []),
+      `Panel: ${rows.map((r) => r.person_name).join(", ")}`,
+    ].join("\n");
+    const staffBody = (forPanel) =>
+      [
+        k.head,
+        details,
+        ...(link && !cancelled ? [link] : []),
+        forPanel && !cancelled
+          ? "Open Approvals in the HR portal for the candidate's CV and suggested questions. A calendar file is attached."
+          : cancelled
+            ? "The attached calendar file removes it from your calendar."
+            : "A calendar file is attached.",
+      ].join("\n\n");
+    const staff = [
+      ...rows.filter((r) => r.person_active).map((r) => ({ id: r.interviewer_id, email: r.person_email, uid: `${r.id}`, panel: true })),
+      ...others.map((u) => ({ id: u.id, email: u.email, uid: `${first.id}-u${u.id}`, panel: false })),
+    ];
+    for (const p of staff) {
+      if (kind !== "reminder" || p.panel)
+        await app.notify([p.id], { companyId, kind: "interview", title: `${k.notify}: ${c.name}`, body: `${first.round_name} · ${when}`, link: "approvals" });
+      if (p.email) await app.notify.mail(companyId, p.email, k.subject(c.name), staffBody(p.panel), ics(p.uid, summary));
+    }
+    if (copy && !staff.some((p) => p.email?.toLowerCase() === copy.toLowerCase()))
+      await app.notify.mail(companyId, copy, k.subject(c.name), staffBody(false), ics(`${first.id}-copy`, summary));
+    const candidateDetails = [
+      `Round: ${first.round_name}`,
+      `When: ${when} (${minutes} minutes)`,
+      `Mode: ${MODE_WORDS[first.mode] ?? first.mode}${first.meeting_url ? " on Google Meet" : ""}`,
+      ...(place ? [`Where: ${place}`] : []),
+    ].join("\n");
+    await candidateMail(
+      app,
+      c,
+      k.template,
+      { details: link && !cancelled ? `${candidateDetails}\n\n${link}` : candidateDetails, link: cancelled ? "" : (link ?? "") },
+      ics(`${first.id}-c`, `Interview at ${company.name}`),
+    );
+  }
+  app.roundNotice = roundNotice;
+
+  /** About an hour before each round: a reminder with the link to everyone. Returns rounds told. */
+  app.sendInterviewReminders = async () => {
+    const now = clock();
+    const due = await db
+      .prepare("SELECT id,panel_key,created_at,scheduled_at FROM interviews WHERE status='scheduled' AND reminder_sent_at IS NULL AND scheduled_at>? AND scheduled_at<=? ORDER BY id")
+      .all(new Date(now).toISOString(), new Date(now + 65 * 60000).toISOString());
+    const rounds = new Map();
+    for (const r of due) {
+      // Booked less than about an hour ahead: the invitation itself is the reminder.
+      if (Date.parse(r.scheduled_at) - Date.parse(r.created_at) < 70 * 60000) continue;
+      const key = r.panel_key ?? `one-${r.id}`;
+      if (!rounds.has(key)) rounds.set(key, []);
+      rounds.get(key).push(r.id);
+    }
+    let told = 0;
+    for (const ids of rounds.values()) {
+      // Claimed first, so a restart or a second server never sends it twice.
+      const claimed = await db
+        .prepare(`UPDATE interviews SET reminder_sent_at=? WHERE id IN (${ids.map(() => "?").join(",")}) AND reminder_sent_at IS NULL RETURNING id`)
+        .all(nowIso(), ...ids);
+      if (!claimed.length) continue;
+      await roundNotice(claimed.map((r) => r.id), "reminder");
+      told++;
+    }
+    return told;
+  };
+
   // ---- scheduling a panel interview -----------------------------------------------------------
   router.post(
     "/api/admin/candidates/:id/interviews",
@@ -265,6 +403,31 @@ export function registerInterviewsPlus(router, app) {
         companyId,
         opening?.department_id ?? null,
       );
+      // A video interview with no link typed in gets a Google Meet link of its own.
+      let meeting = null,
+        meetingProblem = null;
+      if (mode === "video" && !location) {
+        const calendar = await app.meetings?.calendar(companyId);
+        if (!calendar)
+          meetingProblem = "No meeting link: Google Meet is not connected (Hiring → Openings → Video interviews). Type a link, or connect it and book again.";
+        else
+          try {
+            const { others, copy } = await roundPeople(companyId, opening, panel.map((p) => p.id), user?.id ?? null);
+            meeting = await calendar.createMeeting({
+              summary: `Interview: ${c.name}${opening ? ` (${opening.title})` : ""}`,
+              description: `${round}. Booked through the HR portal.`,
+              start,
+              minutes,
+              guests: [c.email, ...panel.map((p) => p.email), ...others.map((u) => u.email), copy],
+              requestId: randomBytes(12).toString("hex"),
+            });
+            await app.meetings.worked(companyId);
+          } catch (e) {
+            await app.meetings.failed(companyId, e);
+            meetingProblem = `The Google Meet link could not be made: ${e.message}${e.reconnect ? " Connect Google Meet again." : ""} The interview is booked without a link.`;
+          }
+      }
+      const place = location ?? meeting?.url ?? null;
       const panelKey = randomBytes(8).toString("hex");
       const rows = await transaction(async () => {
         const out = [];
@@ -273,7 +436,7 @@ export function registerInterviewsPlus(router, app) {
             (
               await db
                 .prepare(
-                  "INSERT INTO interviews(company_id,candidate_id,round_name,interviewer_id,scheduled_at,mode,location,created_at,panel_key,duration_minutes) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                  "INSERT INTO interviews(company_id,candidate_id,round_name,interviewer_id,scheduled_at,mode,location,created_at,panel_key,duration_minutes,meeting_url,calendar_event_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 )
                 .run(
                   companyId,
@@ -282,10 +445,12 @@ export function registerInterviewsPlus(router, app) {
                   u.id,
                   start,
                   mode,
-                  location,
+                  place,
                   nowIso(),
                   panelKey,
                   minutes,
+                  meeting?.url ?? null,
+                  meeting?.id ?? null,
                 )
             ).lastInsertRowid,
           );
@@ -323,64 +488,14 @@ export function registerInterviewsPlus(router, app) {
         );
         return out;
       });
-      // Invitations: calendar file to each panelist and to the candidate.
-      const company = await db
-        .prepare("SELECT name FROM companies WHERE id=?")
-        .get(companyId);
-      const when = new Date(start).toLocaleString("en-IN", {
-        timeZone: app.timezone,
-        dateStyle: "full",
-        timeStyle: "short",
-      });
-      const summary = `Interview: ${c.name}${opening ? ` (${opening.title})` : ""}`;
-      const ics = (uid, who) => [
-        {
-          filename: "interview.ics",
-          content: Buffer.from(
-            interviewIcs({
-              uid: `${uid}@hrms`,
-              start,
-              minutes,
-              summary:
-                who === "candidate" ? `Interview at ${company.name}` : summary,
-              description: `${round} · ${mode.replace("_", " ")}`,
-              location: location ?? "",
-              organizer: company.name,
-              now: clock(),
-            }),
-          ).toString("base64"),
-        },
-      ];
-      for (const r of rows) {
-        await app.notify([r.user.id], {
-          companyId,
-          kind: "interview",
-          title: `Interview scheduled: ${c.name}`,
-          body: `${round} · ${when}`,
-          link: "approvals",
-        });
-        if (r.user.email)
-          await app.notify.mail(
-            companyId,
-            r.user.email,
-            `Interview scheduled: ${c.name}`,
-            `${summary}\n\nRound: ${round}\nWhen: ${when} (${minutes} minutes)\nMode: ${mode.replace("_", " ")}${location ? `\nWhere / link: ${location}` : ""}\n\nOpen Approvals in the HR portal for the candidate's CV and suggested questions. A calendar file is attached.`,
-            ics(`${r.id}`, "panel"),
-          );
-      }
-      await candidateMail(
-        app,
-        c,
-        "interview_call",
-        {
-          details: `Round: ${round}\nWhen: ${when}\nMode: ${mode.replace("_", " ")}${location ? `\nWhere / link: ${location}` : ""}`,
-        },
-        ics(`${rows[0].id}-c`, "candidate"),
-      );
+      // Invitations to everyone involved, with the meeting link and a calendar file.
+      await roundNotice(rows.map((r) => r.id), "scheduled", user?.id ?? null);
       return {
         id: rows[0].id,
         ids: rows.map((r) => r.id),
         questions: questions.length,
+        meeting_url: meeting?.url ?? null,
+        ...(meetingProblem ? { meeting_problem: meetingProblem } : {}),
       };
     }
   }

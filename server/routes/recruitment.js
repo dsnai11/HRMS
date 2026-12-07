@@ -105,12 +105,12 @@ export function registerRecruitment(router, app) {
         200,
         await db
           .prepare(
-            `SELECT o.*,d.name department_name,b.name branch_name,m.name hiring_manager_name,
+            `SELECT o.*,d.name department_name,b.name branch_name,m.name hiring_manager_name,rc.name recruiter_name,
              (SELECT COUNT(*) FROM candidates c WHERE c.opening_id=o.id) candidates,
              (SELECT COUNT(*) FROM candidates c WHERE c.opening_id=o.id AND c.stage IN ('applied','screening','interview','offer')) in_process,
              (SELECT COUNT(*) FROM candidates c WHERE c.opening_id=o.id AND c.stage='hired') filled
            FROM job_openings o LEFT JOIN departments d ON d.id=o.department_id LEFT JOIN branches b ON b.id=o.branch_id
-           LEFT JOIN users m ON m.id=o.hiring_manager_id
+           LEFT JOIN users m ON m.id=o.hiring_manager_id LEFT JOIN users rc ON rc.id=o.recruiter_id
            WHERE o.company_id=? ${status ? "AND o.status=?" : ""} ORDER BY o.id DESC LIMIT 200`,
           )
           .all(...(status ? [companyId, status] : [companyId])),
@@ -165,6 +165,9 @@ export function registerRecruitment(router, app) {
       const f = await openingFields(b, companyId);
       const extras = openingExtras(b);
       if (!f.title) throw new HttpError(400, "Title is required.");
+      // The recruiter is credited with the opening's hires; by default whoever creates it.
+      if (extras.recruiter_id === undefined) extras.recruiter_id = user.id;
+      else if (extras.recruiter_id) await owned("users", extras.recruiter_id, companyId, "recruiter");
       // Above the branch's sanctioned posts: only with HR's reason (Branch budgets).
       const overReason = await requireReasonIfOver(
         app,
@@ -211,6 +214,7 @@ export function registerRecruitment(router, app) {
       const b = await body();
       const f = await openingFields(b, companyId, row);
       const extras = openingExtras(b);
+      if (extras.recruiter_id) await owned("users", extras.recruiter_id, companyId, "recruiter");
       if (extras.published === 1 && row.approval_status !== "approved")
         throw new HttpError(
           409,
@@ -575,9 +579,32 @@ export function registerRecruitment(router, app) {
         b.scheduled_at === undefined
           ? i.scheduled_at
           : new Date(string(b.scheduled_at, "Date and time", 30)).toISOString();
-      await db
-        .prepare("UPDATE interviews SET status=?,scheduled_at=? WHERE id=?")
-        .run(status, at, i.id);
+      // A panel round is one meeting: moving or cancelling it applies to the whole panel.
+      const round = i.panel_key
+        ? await db.prepare("SELECT * FROM interviews WHERE panel_key=? AND company_id=? AND status='scheduled' ORDER BY id").all(i.panel_key, companyId)
+        : [i];
+      const moved = status === "scheduled" && at !== i.scheduled_at;
+      // The Google Meet event follows: same link at the new time, or removed.
+      let meetingProblem = null;
+      const eventId = round.find((r) => r.calendar_event_id)?.calendar_event_id;
+      if (eventId && (moved || status === "cancelled")) {
+        const calendar = await app.meetings?.calendar(companyId);
+        try {
+          if (!calendar) throw new Error("Google Meet is no longer connected.");
+          if (moved) await calendar.moveMeeting(eventId, { start: at, minutes: i.duration_minutes ?? 60 });
+          else await calendar.cancelMeeting(eventId);
+          await app.meetings.worked(companyId);
+        } catch (e) {
+          if (calendar) await app.meetings.failed(companyId, e);
+          meetingProblem = `Saved, but the Google calendar event could not be ${moved ? "moved" : "removed"}: ${e.message}`;
+        }
+      }
+      for (const r of round)
+        await db
+          .prepare(
+            "UPDATE interviews SET status=?,scheduled_at=?,invite_sequence=invite_sequence+?,reminder_sent_at=CASE WHEN ?=1 THEN NULL ELSE reminder_sent_at END WHERE id=?",
+          )
+          .run(status, at, moved || status === "cancelled" ? 1 : 0, moved ? 1 : 0, r.id);
       await event(
         i.candidate_id,
         status === "scheduled"
@@ -586,8 +613,11 @@ export function registerRecruitment(router, app) {
         i.round_name,
         user.id,
       );
-      await audit("interview_updated", { id: i.id, status });
-      return send(200, { ok: true });
+      // Everyone involved hears about a new time or a cancellation (not a no-show).
+      if (moved || status === "cancelled")
+        await app.roundNotice?.(round.map((r) => r.id), moved ? "rescheduled" : "cancelled", user.id);
+      await audit("interview_updated", { id: i.id, status, round: round.length });
+      return send(200, { ok: true, ...(meetingProblem ? { meeting_problem: meetingProblem } : {}) });
     },
   );
   // Interviewers see their own interviews and give feedback on them.
