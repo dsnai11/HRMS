@@ -50,7 +50,9 @@ async function punchMapPage(id) {
     <p class="muted" id="pm-note"></p></div><div class="card"><h2>Punches</h2><div id="pm-list"></div></div>`;
 
   const map = L.map("pm-map", { scrollWheelZoom: false, preferCanvas: true }).setView([22.5, 79], 5);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  // Map pictures come through the HRMS server (server/routes/map-tiles.js): OpenStreetMap
+  // blocks them when browsers ask directly.
+  L.tileLayer("/api/map-tiles/{z}/{x}/{y}.png", {
     maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors',
   }).addTo(map);
