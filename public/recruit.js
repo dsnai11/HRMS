@@ -202,7 +202,11 @@ function recruitOpeningsWire() {
   );
   document.querySelectorAll("[data-apply-link]").forEach((b) => {
     b.onclick = async () => {
-      const { applyLink: id, title, published, approved } = b.dataset;
+      const { applyLink: id, title, published, approved, status, closing } = b.dataset;
+      // The link only shows a job that is open and not past its closing date.
+      if (status && status !== "open") return notice(`"${title}" is ${status.replace("_", " ")}. Reopen it first; then its apply link works.`, true);
+      if (closing && closing < new Date().toISOString().slice(0, 10))
+        return notice(`"${title}" closed for applications on ${fmtDate(closing)}. Change the closing date under Details; then its apply link works.`, true);
       if (published !== "1") {
         if (approved !== "1") return notice("Approve this requisition first; then it can have an apply link.", true);
         if (!confirm(`"${title}" is not on the careers page yet. Publish it so the link works?`)) return;
