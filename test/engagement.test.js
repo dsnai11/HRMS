@@ -670,18 +670,14 @@ test("Insights layout is saved per person, and celebrations show dates without b
   );
 });
 
-test("the page policy allows images made in the browser (selfie previews) and nothing remote but map pictures", async (t) => {
+test("the page policy allows images made in the browser (selfie previews) and nothing remote", async (t) => {
   const w = await world(t);
   const res = await fetch(w.base.replace("/api", "/"));
   const csp = res.headers.get("content-security-policy");
-  assert.match(csp, /img-src 'self' data: blob: https:\/\/tile\.openstreetmap\.org;/);
+  assert.match(csp, /img-src 'self' data: blob:;/);
   assert.match(csp, /default-src 'self'/);
-  // The punch map's pictures are the only remote content: images only, one host.
-  assert.doesNotMatch(
-    csp.replace(" https://tile.openstreetmap.org;", ";"),
-    /unsafe-inline|unsafe-eval|https?:\/\//,
-    "no inline code and no other remote hosts",
-  );
+  // Map pictures come through the HRMS server (/api/map-tiles), so nothing is remote.
+  assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval|https?:\/\//, "no inline code and no remote hosts");
 });
 
 test("storage shows database size and what documents and selfies use", async (t) => {

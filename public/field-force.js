@@ -158,7 +158,9 @@ async function faRoute(el, userId) {
   const [r] = await Promise.all([api(`/field-force/route?user_id=${userId}&date=${faState.date}`), faLoadLeaflet()]);
   el.innerHTML = `<h3>${faWho(r.person)}, ${esc(r.date)}</h3><p class="muted">${r.points.length} locations · ${r.visits.length} visits · ${r.alerts.length} alerts. Green: punch in; blue: punch out; red: customer visits.</p><div id="fa-map" class="pm-map" role="region" aria-label="Route map"></div>`;
   const map = L.map("fa-map", { scrollWheelZoom: false }).setView([22.5, 79], 5);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  // Map pictures come through the HRMS server (server/routes/map-tiles.js): OpenStreetMap
+  // blocks them when browsers ask directly.
+  L.tileLayer("/api/map-tiles/{z}/{x}/{y}.png", {
     maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors',
   }).addTo(map);

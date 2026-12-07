@@ -65,6 +65,7 @@ import { registerTrainingFollowup } from "./training-followup.js";
 import { registerSalaryAllocation, scheduleSalaryAllocation } from "./salary-allocation.js";
 import { registerOptionalHolidays } from "./routes/optional-holidays.js";
 import { registerBranding } from "./routes/branding.js";
+import { registerMapTiles } from "./routes/map-tiles.js";
 import { registerCompetencies } from "./routes/competencies.js";
 import { registerTrainingSessions } from "./routes/training-sessions.js";
 import { registerSso } from "./routes/sso.js";
@@ -342,6 +343,7 @@ export function createApp({
     registerSalaryAllocation,
     registerOptionalHolidays,
     registerBranding,
+    registerMapTiles,
     registerCompetencies,
     registerTrainingSessions,
     registerSso,
@@ -410,7 +412,7 @@ export function createApp({
       "Referrer-Policy": "no-referrer",
       "Permissions-Policy": "geolocation=(self), camera=(self)",
       "Content-Security-Policy":
-        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org; object-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'",
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; object-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'",
     };
     if (production) headers["Strict-Transport-Security"] = "max-age=31536000";
     const send = (status, data, extra = {}) => {
