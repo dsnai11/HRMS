@@ -220,6 +220,16 @@ export function registerRecruitment(router, app) {
         b.status === undefined
           ? row.status
           : oneOf(b.status, "Status", ["open", "on_hold", "closed"]);
+      // An open job past its closing date is hidden from the careers page and its apply link,
+      // so reopening one needs a new closing date (or none). Empty means no closing date.
+      const closing = b.closing_date === undefined ? row.closing_date : isoDate(b.closing_date || null, "Closing date");
+      if (status === "open" && closing && closing < today() && (row.status !== "open" || b.closing_date !== undefined))
+        throw new HttpError(
+          409,
+          `The closing date (${closing}) has passed, so applicants would not see this job. Choose a new closing date, or leave it empty for no closing date.`,
+          "closing_date_passed",
+        );
+      if (b.closing_date !== undefined) extras.closing_date = closing;
       // Moving the opening or adding positions is checked against sanctioned posts again.
       const moved =
         f.branch_id !== row.branch_id || f.designation_id !== row.designation_id || f.positions > row.positions || (row.status === "closed" && status !== "closed");

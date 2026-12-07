@@ -144,3 +144,36 @@ test("apply link: a new opening is public at once; hiring manager and department
   assert.deepEqual(told, [{ title: "Meera: Shortlist · Asha Rao", role: "hr" }]);
   void hrPerson;
 });
+
+test("reopening a job past its closing date asks for a new date, so the apply link shows it again", async (t) => {
+  // Today is 9 Nov 2026 (the clock above); the job's closing date was 5 Nov.
+  const { call, admin } = await world(t);
+  const id = (await call("/admin/openings", { title: "Cyber security", closing_date: "2026-11-20" }, admin)).data.id;
+  const onCareers = async () => (await call("/careers/1")).data.jobs.some((j) => j.id === id);
+  assert.ok(await onCareers());
+  assert.equal((await call(`/admin/openings/${id}`, { status: "closed" }, admin, "PATCH")).status, 200);
+  assert.equal((await call(`/admin/openings/${id}/details`, { closing_date: "2026-11-05" }, admin, "PATCH")).status, 200);
+
+  // Reopen alone: refused with a reason the portal turns into a date question.
+  const plain = await call(`/admin/openings/${id}`, { status: "open" }, admin, "PATCH");
+  assert.equal(plain.status, 409);
+  assert.equal(plain.data.code, "closing_date_passed");
+  assert.match(plain.data.error, /closing date \(2026-11-05\) has passed/);
+  assert.equal(await onCareers(), false, "still closed");
+  // Another past date is refused too.
+  assert.equal((await call(`/admin/openings/${id}`, { status: "open", closing_date: "2026-11-08" }, admin, "PATCH")).status, 409);
+
+  // With a new date: open, and on the careers page (the apply link works).
+  assert.equal((await call(`/admin/openings/${id}`, { status: "open", closing_date: "2026-12-31" }, admin, "PATCH")).status, 200);
+  assert.ok(await onCareers());
+  const job = (await call("/careers/1")).data.jobs.find((j) => j.id === id);
+  assert.equal(job.closing_date, "2026-12-31");
+
+  // Empty date: no closing date at all.
+  await call(`/admin/openings/${id}`, { status: "closed" }, admin, "PATCH");
+  await call(`/admin/openings/${id}/details`, { closing_date: "2026-11-01" }, admin, "PATCH");
+  assert.equal((await call(`/admin/openings/${id}`, { status: "open", closing_date: "" }, admin, "PATCH")).status, 200);
+  assert.equal((await call("/careers/1")).data.jobs.find((j) => j.id === id).closing_date, null);
+  // Closing a job never needs a date.
+  assert.equal((await call(`/admin/openings/${id}`, { status: "closed" }, admin, "PATCH")).status, 200);
+});

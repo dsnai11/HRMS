@@ -10,6 +10,19 @@ async function withPostsReason(send) {
     return await send({ over_sanction_reason: reason.trim() });
   }
 }
+// Reopening a job whose closing date has passed: the server says so, HR gives a new closing date
+// (or leaves it empty for none), and the request is sent again.
+async function withClosingDate(send) {
+  try {
+    return await send({});
+  } catch (e) {
+    if (e.code !== "closing_date_passed") throw e;
+    const suggested = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    const date = window.prompt(`${e.message}\n\nNew closing date (YYYY-MM-DD):`, suggested);
+    if (date === null) throw new Error("Not reopened: the old closing date has passed.");
+    return await send({ closing_date: date.trim() || null });
+  }
+}
 // Hiring and exits: openings, candidates, onboarding, assets, exits; employee-side views.
 let hiringTab = "openings";
 const HIRING_TABS = {
@@ -120,7 +133,7 @@ async function hiringTabHtml(tab) {
     ]);
     return `${requisitionsCard(rows)}${careersCard()}<div class="stats"><div class="stat"><div class="stat-label">Open positions</div><div class="stat-value">${summary.open_positions}</div></div>${["applied", "screening", "interview", "offer", "hired"].map((s) => `<div class="stat"><div class="stat-label">${STAGE[s]}</div><div class="stat-value">${summary.stages[s] ?? 0}</div></div>`).join("")}</div><div class="card"><div class="card-head"><div><h2>Job openings</h2></div><div class="actions"><button class="secondary" id="job-boards">Job boards</button><button id="new-opening">New opening</button></div></div>${
       rows.length
-        ? `<div class="table-wrap"><table><thead><tr><th>Title</th><th>Department</th><th>Positions</th><th>In process</th><th>Filled</th><th>Status</th><th></th></tr></thead><tbody>${rows.map((o) => `<tr><td>${esc(o.title)}<small>${esc(o.branch_name || "")}${o.hiring_manager_name ? ` · ${esc(o.hiring_manager_name)}` : ""}</small></td><td>${esc(o.department_name || "—")}</td><td>${o.positions}</td><td>${o.in_process}</td><td>${o.filled}</td><td><span class="pill ${o.status === "open" ? "" : "neutral"}">${esc(o.status.replace("_", " "))}</span>${o.published ? ' <span class="pill">Public</span>' : ""}${o.approval_status === "pending_approval" ? ' <span class="pill neutral">Needs approval</span>' : ""}</td><td><button class="secondary" data-opening="${o.id}" data-status="${o.status}">${o.status === "open" ? "Close" : "Reopen"}</button> <button class="ghost" data-add-cand="${o.id}">Add candidate</button> <button class="ghost" data-opening-details="${o.id}">Details</button> <button class="ghost" data-posting="${o.id}">Posting text</button> <button class="ghost" data-apply-link="${o.id}" data-title="${esc(o.title)}" data-published="${o.published ? 1 : 0}" data-approved="${o.approval_status === "approved" ? 1 : 0}">Apply link</button> <button class="ghost" data-automation="${o.id}">Automation${o.auto_pipeline ? " ✓" : ""}</button>${o.published && o.status === "open" ? ` <button class="ghost" data-boards="${o.id}">Post to job boards</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+        ? `<div class="table-wrap"><table><thead><tr><th>Title</th><th>Department</th><th>Positions</th><th>In process</th><th>Filled</th><th>Status</th><th></th></tr></thead><tbody>${rows.map((o) => `<tr><td>${esc(o.title)}<small>${esc(o.branch_name || "")}${o.hiring_manager_name ? ` · ${esc(o.hiring_manager_name)}` : ""}</small></td><td>${esc(o.department_name || "—")}</td><td>${o.positions}</td><td>${o.in_process}</td><td>${o.filled}</td><td><span class="pill ${o.status === "open" ? "" : "neutral"}">${esc(o.status.replace("_", " "))}</span>${o.published ? ' <span class="pill">Public</span>' : ""}${o.approval_status === "pending_approval" ? ' <span class="pill neutral">Needs approval</span>' : ""}</td><td><button class="secondary" data-opening="${o.id}" data-status="${o.status}">${o.status === "open" ? "Close" : "Reopen"}</button> <button class="ghost" data-add-cand="${o.id}">Add candidate</button> <button class="ghost" data-opening-details="${o.id}">Details</button> <button class="ghost" data-posting="${o.id}">Posting text</button> <button class="ghost" data-apply-link="${o.id}" data-title="${esc(o.title)}" data-published="${o.published ? 1 : 0}" data-approved="${o.approval_status === "approved" ? 1 : 0}" data-status="${o.status}" data-closing="${esc(o.closing_date || "")}">Apply link</button> <button class="ghost" data-automation="${o.id}">Automation${o.auto_pipeline ? " ✓" : ""}</button>${o.published && o.status === "open" ? ` <button class="ghost" data-boards="${o.id}">Post to job boards</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
         : empty("No openings", "Create an opening, then add candidates to it.")
     }</div>`;
   }
@@ -195,11 +208,13 @@ async function hiringWire(tab) {
     on("#new-opening", openingDialog);
     each("[data-opening]", (b) =>
       busy(b, async () => {
-        await withPostsReason((extra) =>
-          api(
-            `/admin/openings/${b.dataset.opening}`,
-            { status: b.dataset.status === "open" ? "closed" : "open", ...extra },
-            "PATCH",
+        await withClosingDate((dated) =>
+          withPostsReason((extra) =>
+            api(
+              `/admin/openings/${b.dataset.opening}`,
+              { status: b.dataset.status === "open" ? "closed" : "open", ...dated, ...extra },
+              "PATCH",
+            ),
           ),
         );
         render();
