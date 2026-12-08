@@ -273,3 +273,94 @@ test("candidate chat rights can be given in custom roles and are not part of the
   assert.match(res.headers.get("permissions-policy"), /microphone=\(self\)/);
   assert.match(res.headers.get("content-security-policy"), /media-src 'self' blob:/);
 });
+
+// Reads a live chat connection; events() lists what arrived, next(type) waits for one.
+function listen(url, headers) {
+  const ctrl = new AbortController();
+  const got = [];
+  const waiting = [];
+  const ready = fetch(url, { headers, signal: ctrl.signal }).then(async (res) => {
+    if (res.status !== 200) return res.status;
+    (async () => {
+      const dec = new TextDecoder();
+      let buf = "";
+      try {
+        for await (const chunk of res.body) {
+          buf += dec.decode(chunk, { stream: true });
+          let cut;
+          while ((cut = buf.indexOf("\n\n")) >= 0) {
+            const line = buf.slice(0, cut);
+            buf = buf.slice(cut + 2);
+            if (!line.startsWith("data:")) continue;
+            got.push(JSON.parse(line.slice(5)));
+            for (const w of waiting.splice(0)) w();
+          }
+        }
+      } catch {
+        /* closed */
+      }
+    })();
+    return 200;
+  });
+  const next = async (type, from = 0) => {
+    const deadline = Date.now() + 3000;
+    for (;;) {
+      const hit = got.slice(from).find((e) => e.type === type);
+      if (hit) return hit;
+      if (Date.now() > deadline) throw new Error(`no ${type} event; got ${JSON.stringify(got)}`);
+      await new Promise((r) => (waiting.push(r), setTimeout(r, 200)));
+    }
+  };
+  return { ready, got, next, stop: () => ctrl.abort() };
+}
+
+test("candidate chat updates both sides as it happens: messages, seen, typing, deleted, closed", async (t) => {
+  useEnv(t, { APP_URL: "https://hr.example.test", DATA_ENCRYPTION_KEY: randomBytes(32).toString("base64") });
+  const { call, people, mails, root, owner } = await world(t);
+  const rec = people.rec.token;
+  const cand = (await call("/admin/candidates", { name: "Riya Jain", email: "riya@example.test", phone: "9829012345" }, owner)).data.id;
+  mails.length = 0;
+  const chatId = (await call(`/admin/candidates/${cand}/chats`, { topic: "Documents" }, rec)).data.id;
+  const token = linkIn(mails[0]);
+  const key = (await call(`/candidate-chat/${token}/verify`, { last4: "2345" })).data.device;
+  const dev = { "X-Chat-Device": key };
+
+  // Only the right people can listen.
+  const stranger = listen(`${root}/api/candidate-chat/${token}/live`, {});
+  assert.equal(await stranger.ready, 401, "a device that has not confirmed the mobile cannot listen");
+  const otherRec = listen(`${root}/api/admin/candidate-chats/${chatId}/live`, { Authorization: `Bearer ${people.rec2.token}` });
+  assert.equal(await otherRec.ready, 404, "another recruiter cannot listen to this chat");
+
+  const staff = listen(`${root}/api/admin/candidate-chats/${chatId}/live`, { Authorization: `Bearer ${rec}` });
+  const candidate = listen(`${root}/api/candidate-chat/${token}/live`, dev);
+  assert.equal(await staff.ready, 200);
+  assert.equal(await candidate.ready, 200);
+  t.after(() => (staff.stop(), candidate.stop()));
+
+  // Typing reaches only the other side.
+  await call(`/candidate-chat/${token}/typing`, {}, null, "POST", dev);
+  assert.equal((await staff.next("typing")).side, "candidate");
+  await call(`/admin/candidate-chats/${chatId}/typing`, {}, rec);
+  assert.equal((await candidate.next("typing")).side, "staff");
+  assert.ok(!staff.got.some((e) => e.type === "typing" && e.side === "staff"), "nobody hears their own typing");
+
+  // The candidate writes: the recruiter's window hears at once.
+  const n = staff.got.length;
+  const sent = (await call(`/candidate-chat/${token}/messages`, { body: "Sending my PAN now" }, null, "POST", dev)).data;
+  assert.deepEqual(await staff.next("message", n), { type: "message", side: "candidate", id: sent.id });
+  // The recruiter reads it: the candidate's window hears "seen".
+  assert.equal((await call(`/admin/candidate-chats/${chatId}`, undefined, rec)).status, 200);
+  assert.equal((await candidate.next("read")).id, sent.id);
+
+  // The recruiter writes and then deletes a message.
+  const c0 = candidate.got.length;
+  const reply = (await call(`/admin/candidate-chats/${chatId}/messages`, { body: "Thanks!" }, rec)).data;
+  assert.equal((await candidate.next("message", c0)).id, reply.id);
+  await call(`/admin/candidate-chats/messages/${reply.id}`, undefined, rec, "DELETE");
+  assert.equal((await candidate.next("deleted")).id, reply.id);
+
+  // Closing tells both windows.
+  await call(`/admin/candidate-chats/${chatId}/close`, {}, rec);
+  assert.equal((await candidate.next("status")).status, "closed");
+  assert.equal((await staff.next("status")).status, "closed");
+});

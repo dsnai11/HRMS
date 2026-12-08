@@ -5545,3 +5545,14 @@ tr.clickable {
 button.ghost.danger {
   color: #c0392b;
 }
+
+/* Candidate chat: "… is typing" under the messages. */
+.cc-typing {
+  font-size: 12px;
+  font-style: italic;
+  color: #8a978f;
+  padding: 4px 12px 0;
+}
+.cc-typing[hidden] {
+  display: none;
+}

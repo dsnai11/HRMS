@@ -218,7 +218,7 @@
   }
 
   /** The writing area: text box, voice typing, voice message, attach. Calls send(payload). */
-  function composer(root, { send, onError, requestItems }) {
+  function composer(root, { send, onError, requestItems, onTyping }) {
     root.innerHTML = `<div class="cc-compose">
       <div class="cc-rec" hidden><span class="cc-dot"></span> Recording <strong class="cc-secs">0:00</strong> <button type="button" class="ghost cc-rec-cancel">Cancel</button> <button type="button" class="cc-rec-send">Send voice</button></div>
       <div class="cc-attach-for" hidden><label>Which document are you sending? <select class="cc-for-sel"></select></label> <button type="button" class="cc-pick">Choose file</button> <button type="button" class="ghost cc-pick-cancel">Cancel</button></div>
@@ -239,6 +239,13 @@
       box.style.height = `${Math.min(box.scrollHeight, 160)}px`;
     };
     box.addEventListener("input", grow);
+    // Tells the other side "typing…" (at most every 3 seconds).
+    let typedAt = 0;
+    box.addEventListener("input", () => {
+      if (!onTyping || !box.value.trim() || Date.now() - typedAt < 3000) return;
+      typedAt = Date.now();
+      Promise.resolve(onTyping()).catch(() => {});
+    });
     const busy = async (fn) => {
       root.classList.add("busy");
       try {
@@ -328,5 +335,94 @@
     return { box };
   }
 
-  window.ChatKit = { esc, messageHtml, fillMedia, composer, size, time };
+  /**
+   * Listens for changes to a chat as they happen (the server pushes a short event for each new
+   * message, "seen", typing, deletion or close). Reconnects by itself after a drop, waiting a
+   * little longer each time. onEvent gets { type, ... }; onState(true/false) says if it is live.
+   * Returns { stop }.
+   */
+  function live(url, { headers = {}, onEvent, onState }) {
+    let stopped = false;
+    let ctrl = null;
+    let wait = 1000;
+    const run = async () => {
+      while (!stopped) {
+        ctrl = new AbortController();
+        try {
+          const res = await fetch(url, { headers, credentials: "same-origin", signal: ctrl.signal, cache: "no-store" });
+          if (res.status === 401 || res.status === 403 || res.status === 404) {
+            onState?.(false);
+            onEvent({ type: "gone", status: res.status });
+            return;
+          }
+          if (!res.ok || !res.body) throw new Error(String(res.status));
+          onState?.(true);
+          wait = 1000;
+          const reader = res.body.getReader();
+          const dec = new TextDecoder();
+          let buf = "";
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += dec.decode(value, { stream: true });
+            let cut;
+            while ((cut = buf.indexOf("\n\n")) >= 0) {
+              const chunk = buf.slice(0, cut);
+              buf = buf.slice(cut + 2);
+              const data = chunk
+                .split("\n")
+                .filter((l) => l.startsWith("data:"))
+                .map((l) => l.slice(5).trim())
+                .join("");
+              if (data) {
+                try {
+                  onEvent(JSON.parse(data));
+                } catch {
+                  /* a bad event is skipped */
+                }
+              }
+            }
+          }
+        } catch {
+          if (stopped) return;
+        }
+        onState?.(false);
+        if (stopped) return;
+        // Back online: catch up on anything missed while the connection was down.
+        onEvent({ type: "reconnect" });
+        await new Promise((r) => setTimeout(r, wait));
+        wait = Math.min(wait * 2, 30000);
+      }
+    };
+    run();
+    return {
+      stop() {
+        stopped = true;
+        ctrl?.abort();
+      },
+    };
+  }
+  // "… is typing" under the messages; shown for a few seconds after each typing signal.
+  function typingLine(list, text) {
+    const el = document.createElement("div");
+    el.className = "cc-typing";
+    el.hidden = true;
+    el.setAttribute("aria-live", "polite");
+    list.after(el);
+    let t = null;
+    return {
+      show() {
+        el.textContent = text;
+        el.hidden = false;
+        clearTimeout(t);
+        t = setTimeout(() => (el.hidden = true), 5000);
+      },
+      hide() {
+        clearTimeout(t);
+        el.hidden = true;
+      },
+    };
+  }
+
+  window.ChatKit = { esc, messageHtml, fillMedia, composer, size, time, live, typingLine };
 })();
