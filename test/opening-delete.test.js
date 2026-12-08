@@ -47,6 +47,21 @@ test("an opening can be deleted; its candidates are kept; one with offers or hir
   assert.equal(c.opening_id, null);
   assert.ok(c.events.some((e) => e.kind === "opening_deleted"));
 
+  // A candidate with an accepted offer: HR is warned by name, then it can be deleted; the offer stays.
+  const offered = (await call("/admin/openings", { title: "Accounts Executive" })).data.id;
+  const nisha = (await call("/admin/candidates", { name: "Nisha", email: "nisha@example.test", opening_id: offered })).data.id;
+  await db
+    .prepare("INSERT INTO offers(company_id,candidate_id,designation,monthly_gross,joining_date,status,created_at) VALUES((SELECT company_id FROM candidates WHERE id=?),?,?,?,?,?,?)")
+    .run(nisha, nisha, "Accounts Executive", 30000, "2026-12-15", "accepted", "2026-11-26T06:50:54.862Z");
+  const warn = await call(`/admin/openings/${offered}`, undefined, "DELETE");
+  assert.equal(warn.status, 409);
+  assert.equal(warn.data.code, "opening_has_candidates");
+  assert.match(warn.data.error, /Nisha has an offer: the offer stays/);
+  assert.equal((await call(`/admin/openings/${offered}?candidates=keep`, undefined, "DELETE")).status, 200);
+  const kept = (await call(`/admin/candidates/${nisha}`)).data;
+  assert.equal(kept.opening_id, null);
+  assert.equal(kept.offers[0].status, "accepted");
+
   // Someone was hired through it: it must be closed instead.
   const real = (await call("/admin/openings", { title: "Branch Manager" })).data.id;
   const hired = (await call("/admin/candidates", { name: "Ravi", email: "ravi@example.test", opening_id: real })).data.id;

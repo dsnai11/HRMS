@@ -207,8 +207,8 @@ export function registerRecruitment(router, app) {
     },
   );
   // Deletes an opening made by mistake or no longer wanted. Its candidates are kept (under
-  // "No opening"); an opening someone was offered or hired through cannot be deleted, since
-  // their records point to it: close it instead.
+  // "No opening") with their interviews and offers; an opening someone was hired through
+  // cannot be deleted, since their employee record points to it: close it instead.
   router.delete(
     "/api/admin/openings/:id",
     { perm: "recruitment.manage" },
@@ -216,21 +216,28 @@ export function registerRecruitment(router, app) {
       const row = await owned("job_openings", params.id, companyId, "opening");
       const used = await db
         .prepare(
-          `SELECT COUNT(*) n FROM candidates c WHERE c.opening_id=? AND (c.stage='hired' OR c.user_id IS NOT NULL
-             OR EXISTS(SELECT 1 FROM offers f WHERE f.candidate_id=c.id AND f.status IN ('sent','accepted')))`,
+          "SELECT COUNT(*) n FROM candidates c WHERE c.opening_id=? AND (c.stage='hired' OR c.user_id IS NOT NULL)",
         )
         .get(row.id);
       if (Number(used.n))
         throw new HttpError(
           409,
-          `${used.n} candidate${Number(used.n) === 1 ? " was" : "s were"} offered this job or hired through it, so it cannot be deleted. Close it instead.`,
+          `${used.n} ${Number(used.n) === 1 ? "person was" : "people were"} hired through this opening, so it cannot be deleted. Close it instead.`,
           "opening_in_use",
         );
       const cands = Number((await db.prepare("SELECT COUNT(*) n FROM candidates WHERE opening_id=?").get(row.id)).n);
+      const offered = await db
+        .prepare(
+          "SELECT c.name FROM candidates c WHERE c.opening_id=? AND EXISTS(SELECT 1 FROM offers f WHERE f.candidate_id=c.id AND f.status IN ('sent','accepted')) ORDER BY c.name",
+        )
+        .all(row.id);
       if (cands && query.get("candidates") !== "keep")
         throw new HttpError(
           409,
-          `This opening has ${cands} candidate${cands === 1 ? "" : "s"}. They will be kept under "No opening" and can be moved to another opening.`,
+          `This opening has ${cands} candidate${cands === 1 ? "" : "s"}. They will be kept under "No opening" and can be moved to another opening.` +
+            (offered.length
+              ? ` ${offered.map((c) => c.name).join(", ")} ${offered.length === 1 ? "has an offer" : "have offers"}: the offer stays, and when they join you choose the department, branch and manager on the joining form yourself.`
+              : ""),
           "opening_has_candidates",
         );
       await transaction(async () => {
