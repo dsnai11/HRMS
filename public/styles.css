@@ -5545,3 +5545,10 @@ tr.clickable {
 button.ghost.danger {
   color: #c0392b;
 }
+
+/* Roles & rights: long lists of rights wrap instead of pushing the buttons off screen. */
+td.rights-cell {
+  white-space: normal;
+  min-width: 260px;
+  max-width: 520px;
+}

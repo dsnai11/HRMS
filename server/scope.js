@@ -1,5 +1,5 @@
 import { HttpError } from "./http.js";
-import { permissionsFor } from "./rbac.js";
+import { rowPermissions } from "./rbac.js";
 
 // Confirms a referenced row exists and belongs to the caller's company, so ids
 // from another company can never be attached to this one.
@@ -30,14 +30,16 @@ export const inBranchScope = (user, branchId) =>
 export async function staffWith(db, companyId, perms, exceptId = 0) {
   const rows = await db
     .prepare(
-      `SELECT u.id,u.role,r.permissions FROM users u LEFT JOIN custom_roles r ON r.id=u.custom_role_id
-       WHERE u.company_id=? AND u.active=1 AND u.id<>? AND u.role IN ('admin','hr','payroll','custom')`,
+      `SELECT u.id,u.role,r.permissions,rr.permissions role_perms FROM users u
+       LEFT JOIN custom_roles r ON r.id=u.custom_role_id
+       LEFT JOIN role_rights rr ON rr.company_id=u.company_id AND rr.role=u.role
+       WHERE u.company_id=? AND u.active=1 AND u.id<>?
+         AND (u.role IN ('admin','hr','payroll','custom') OR rr.role IS NOT NULL)`,
     )
     .all(companyId, exceptId);
   return rows
     .filter((u) => {
-      const has =
-        u.role === "custom" ? JSON.parse(u.permissions || "[]") : permissionsFor(u.role);
+      const has = rowPermissions(u);
       return perms.some((p) => has.includes(p));
     })
     .map((u) => ({ id: u.id }));

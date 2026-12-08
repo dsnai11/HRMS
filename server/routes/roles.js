@@ -1,5 +1,5 @@
 import { HttpError, integer, string } from "../http.js";
-import { GRANTABLE, permissionsFor } from "../rbac.js";
+import { EDITABLE_ROLES, GRANTABLE, permissionsFor } from "../rbac.js";
 
 const BUILT_IN = ["admin", "hr", "payroll", "employee"];
 // Rights that need another to be usable. Every staff page reads the organisation
@@ -167,17 +167,27 @@ export function registerRoles(router, app) {
           "SELECT id,name,description,permissions,branch_ids,updated_at FROM custom_roles WHERE company_id=? ORDER BY lower(name)",
         )
         .all(companyId);
+      const changed = await db
+        .prepare("SELECT role,permissions,updated_at FROM role_rights WHERE company_id=?")
+        .all(companyId);
       return send(200, {
         permissions: Object.entries(GRANTABLE).map(([key, [group, label]]) => ({
           key,
           group,
           label,
         })),
-        built_in: BUILT_IN.map((role) => ({
-          role,
-          permissions: permissionsFor(role),
-          members: members(role),
-        })),
+        built_in: BUILT_IN.map((role) => {
+          const own = changed.find((r) => r.role === role);
+          return {
+            role,
+            permissions: own ? JSON.parse(own.permissions) : permissionsFor(role),
+            standard: permissionsFor(role),
+            editable: EDITABLE_ROLES.includes(role),
+            edited: Boolean(own),
+            updated_at: own?.updated_at ?? null,
+            members: members(role),
+          };
+        }),
         custom: custom.map((r) => ({
           ...r,
           permissions: JSON.parse(r.permissions),
@@ -290,6 +300,64 @@ export function registerRoles(router, app) {
       await db.prepare("DELETE FROM custom_roles WHERE id=?").run(role.id);
       await audit("role_deleted", { id: role.id, name: role.name });
       return send(200, { ok: true });
+    },
+  );
+  // The company's own rights for a built-in role. Applies to everyone with the role from
+  // their next request. Administrators cannot be changed, so nobody can lock everyone out.
+  const editable = (role) => {
+    if (!EDITABLE_ROLES.includes(role))
+      throw new HttpError(400, "Only the HR, Payroll and Employee roles can be changed.");
+    return role;
+  };
+  const current = async (companyId, role) => {
+    const row = await db
+      .prepare("SELECT permissions FROM role_rights WHERE company_id=? AND role=?")
+      .get(companyId, role);
+    return row ? JSON.parse(row.permissions) : permissionsFor(role);
+  };
+  const difference = (before, after) => ({
+    added: after.filter((p) => !before.includes(p)),
+    removed: before.filter((p) => !after.includes(p)),
+  });
+  router.put(
+    "/api/admin/roles/built-in/:role",
+    { perm: "roles.assign" },
+    async ({ user, params, companyId, body, send, audit }) => {
+      const role = editable(params.role);
+      const b = await body();
+      const list = [...new Set(Array.isArray(b.permissions) ? b.permissions : [])];
+      const unknown = list.filter((p) => !GRANTABLE[p]);
+      if (unknown.length)
+        throw new HttpError(400, `Unknown permission: ${unknown.join(", ")}.`);
+      if (role !== "employee" && !list.length)
+        throw new HttpError(400, "Choose at least one permission.");
+      const after = list.length ? withImplied(list) : [];
+      const before = await current(companyId, role);
+      const same =
+        after.length === permissionsFor(role).length &&
+        after.every((p) => permissionsFor(role).includes(p));
+      if (same) await db.prepare("DELETE FROM role_rights WHERE company_id=? AND role=?").run(companyId, role);
+      else
+        await db
+          .prepare(
+            `INSERT INTO role_rights(company_id,role,permissions,updated_by,updated_at) VALUES(?,?,?,?,?)
+             ON CONFLICT(company_id,role) DO UPDATE SET permissions=excluded.permissions,
+             updated_by=excluded.updated_by,updated_at=excluded.updated_at`,
+          )
+          .run(companyId, role, JSON.stringify(after), user.id, nowIso());
+      await audit("builtin_role_changed", { role, ...difference(before, after) });
+      return send(200, { ok: true, permissions: after, edited: !same });
+    },
+  );
+  router.delete(
+    "/api/admin/roles/built-in/:role",
+    { perm: "roles.assign" },
+    async ({ params, companyId, send, audit }) => {
+      const role = editable(params.role);
+      const before = await current(companyId, role);
+      await db.prepare("DELETE FROM role_rights WHERE company_id=? AND role=?").run(companyId, role);
+      await audit("builtin_role_reset", { role, ...difference(before, permissionsFor(role)) });
+      return send(200, { ok: true, permissions: permissionsFor(role) });
     },
   );
 }
