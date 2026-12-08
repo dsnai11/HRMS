@@ -25,6 +25,7 @@ export const HR_TEMPLATES = [
       "leave.approve", "leave.manage", "recruitment.manage", "credit.manage",
       "exit.manage", "assets.manage", "performance.manage", "announcements.manage",
       "policies.manage", "helpdesk.manage", "bot.manage", "insights.read", "security.read",
+      "candidatechat.use", "candidatechat.oversee",
     ],
   },
   {
@@ -45,8 +46,8 @@ export const HR_TEMPLATES = [
   },
   {
     name: "Recruiter",
-    description: "Openings, candidates, interviews, offers and credit checks.",
-    permissions: ["employees.read", "recruitment.manage", "credit.manage"],
+    description: "Openings, candidates, interviews, offers, credit checks and chats with candidates.",
+    permissions: ["employees.read", "recruitment.manage", "credit.manage", "candidatechat.use"],
   },
   {
     name: "Onboarding & Exits",

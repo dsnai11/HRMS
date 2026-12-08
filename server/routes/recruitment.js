@@ -206,6 +206,46 @@ export function registerRecruitment(router, app) {
       return send(201, { id });
     },
   );
+  // Deletes an opening made by mistake or no longer wanted. Its candidates are kept (under
+  // "No opening"); an opening someone was offered or hired through cannot be deleted, since
+  // their records point to it: close it instead.
+  router.delete(
+    "/api/admin/openings/:id",
+    { perm: "recruitment.manage" },
+    async ({ user, params, companyId, query, send, audit }) => {
+      const row = await owned("job_openings", params.id, companyId, "opening");
+      const used = await db
+        .prepare(
+          `SELECT COUNT(*) n FROM candidates c WHERE c.opening_id=? AND (c.stage='hired' OR c.user_id IS NOT NULL
+             OR EXISTS(SELECT 1 FROM offers f WHERE f.candidate_id=c.id AND f.status IN ('sent','accepted')))`,
+        )
+        .get(row.id);
+      if (Number(used.n))
+        throw new HttpError(
+          409,
+          `${used.n} candidate${Number(used.n) === 1 ? " was" : "s were"} offered this job or hired through it, so it cannot be deleted. Close it instead.`,
+          "opening_in_use",
+        );
+      const cands = Number((await db.prepare("SELECT COUNT(*) n FROM candidates WHERE opening_id=?").get(row.id)).n);
+      if (cands && query.get("candidates") !== "keep")
+        throw new HttpError(
+          409,
+          `This opening has ${cands} candidate${cands === 1 ? "" : "s"}. They will be kept under "No opening" and can be moved to another opening.`,
+          "opening_has_candidates",
+        );
+      await transaction(async () => {
+        const moved = await db.prepare("SELECT id FROM candidates WHERE opening_id=?").all(row.id);
+        for (const c of moved) await event(c.id, "opening_deleted", row.title, user.id);
+        await db.prepare("UPDATE candidates SET opening_id=NULL WHERE opening_id=?").run(row.id);
+        await db.prepare("UPDATE candidate_tests SET opening_id=NULL WHERE opening_id=?").run(row.id);
+        await db.prepare("UPDATE intake_sources SET default_opening_id=NULL WHERE default_opening_id=?").run(row.id);
+        await db.prepare("DELETE FROM job_board_posts WHERE opening_id=?").run(row.id);
+        await db.prepare("DELETE FROM job_openings WHERE id=?").run(row.id);
+      });
+      await audit("opening_deleted", { id: row.id, title: row.title, status: row.status, candidates: cands });
+      return send(200, { ok: true, candidates_kept: cands });
+    },
+  );
   router.patch(
     "/api/admin/openings/:id",
     { perm: "recruitment.manage" },

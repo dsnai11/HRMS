@@ -91,6 +91,16 @@ export const DEFAULT_TEMPLATES = {
     subject: "Your offer from {{company}}",
     body: "Dear {{name}},\n\nCongratulations. We are pleased to offer you the position of {{position}} at {{company}}. Please use your private link to read the offer, accept it and share your joining details:\n\n{{link}}\n\nThe link is meant only for you.\n\n{{company}}",
   },
+  chat_invite: {
+    label: "Chat with HR (link to a private chat)",
+    subject: "{{company}} HR: {{topic}}",
+    body: "Dear {{name}},\n\n{{recruiter}} from the {{company}} HR team has opened a private chat with you about your application for {{position}}.\n\n{{details}}\n\nOpen the chat here:\n\n{{link}}\n\n{{company}}",
+  },
+  chat_message: {
+    label: "New message in the HR chat",
+    subject: "New message from {{company}} HR",
+    body: "Dear {{name}},\n\n{{recruiter}} from {{company}} has sent you a new message in your chat ({{topic}}). Please open it with your private link:\n\n{{link}}\n\n{{company}}",
+  },
 };
 
 export function parseSkills(v) {
