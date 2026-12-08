@@ -420,3 +420,35 @@ test("HR approaches a new candidate: resume HR already has, no 'application rece
   await call(`/admin/candidates/${usual}/chats`, { topic: "Documents for your application" }, people.rec.token);
   assert.match(mails[0][2], /Alpha Ltd HR: Documents for your application/);
 });
+
+test("the phone app opens a chat file through a short-lived link, only for the chat's recruiter and overseers", async (t) => {
+  useEnv(t, { APP_URL: "https://hr.example.test", DATA_ENCRYPTION_KEY: randomBytes(32).toString("base64") });
+  const { call, root, people, owner } = await world(t);
+  const rec = people.rec.token;
+  const cand = (await call("/admin/candidates", { name: "Asha Rao", email: "asha@example.test", phone: "+91 98290 55555" }, owner)).data.id;
+  const chatId = (await call(`/admin/candidates/${cand}/chats`, { topic: "Documents" }, rec)).data.id;
+  const sent = await call(`/admin/candidate-chats/${chatId}/messages`, { file: { name: "offer.pdf", mime: "application/pdf", data: PDF } }, rec);
+  assert.equal(sent.status, 201, JSON.stringify(sent.data));
+  const id = sent.data.id;
+  const text = await call(`/admin/candidate-chats/${chatId}/messages`, { body: "No file here" }, rec);
+
+  // Another recruiter, plain HR and an employee cannot get a link; a message without a file has none.
+  for (const who of [people.rec2.token, people.hr.token, people.emp.token])
+    assert.equal((await call("/download-links", { kind: "candidate_chat_file", id }, who)).status, 404);
+  assert.equal((await call("/download-links", { kind: "candidate_chat_file", id: text.data.id }, rec)).status, 404);
+
+  // The chat's recruiter and an admin (who oversees all chats) can.
+  for (const who of [rec, owner]) {
+    const link = await call("/download-links", { kind: "candidate_chat_file", id }, who);
+    assert.equal(link.status, 201, JSON.stringify(link.data));
+    const res = await fetch(root + link.data.url);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "application/pdf");
+    assert.match(res.headers.get("content-disposition") ?? "", /offer\.pdf/);
+    assert.ok(!/offer\.pdf\.pdf/.test(res.headers.get("content-disposition") ?? ""));
+  }
+
+  // Once the message is deleted, no new link is given.
+  assert.equal((await call(`/admin/candidate-chats/messages/${id}`, undefined, rec, "DELETE")).status, 200);
+  assert.equal((await call("/download-links", { kind: "candidate_chat_file", id }, rec)).status, 404);
+});

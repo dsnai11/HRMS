@@ -31,6 +31,18 @@ export function registerDownloadLinks(router, app) {
         (leave && (await mayDecide(app, user, leave.user_id)));
       return allowed ? { mime: d.mime, name: d.name, data: d.data } : null;
     }
+    // A file in a chat with a candidate: its recruiter, or someone who sees every chat.
+    if (kind === "candidate_chat_file") {
+      if (!can(user, "candidatechat.use") && !can(user, "candidatechat.oversee")) return null;
+      const m = await db
+        .prepare(
+          `SELECT m.file_mime mime,m.file_name name,m.file_data data,h.owner_id FROM candidate_chat_messages m
+           JOIN candidate_chats h ON h.id=m.chat_id WHERE m.id=? AND h.company_id=? AND m.deleted_at IS NULL AND m.file_data IS NOT NULL`,
+        )
+        .get(id, user.company_id);
+      if (!m || (m.owner_id !== user.id && !can(user, "candidatechat.oversee"))) return null;
+      return { mime: m.mime, name: m.name, data: m.data };
+    }
     const f = await db
       .prepare(
         `SELECT f.* FROM chat_files f JOIN chat_messages c ON c.id=f.message_id JOIN chat_members m ON m.room_id=f.room_id AND m.user_id=?
@@ -42,7 +54,7 @@ export function registerDownloadLinks(router, app) {
 
   router.post("/api/download-links", async ({ user, body, send }) => {
     const b = await body();
-    const kind = oneOf(b.kind, "Kind", ["document", "chat_file"]);
+    const kind = oneOf(b.kind, "Kind", ["document", "chat_file", "candidate_chat_file"]);
     const file = await fileFor(user, kind, integer(Number(b.id)));
     if (!file) throw new HttpError(404, "File not found.");
     sweep();
@@ -55,11 +67,31 @@ export function registerDownloadLinks(router, app) {
     sweep();
     const f = links.get(String(params.token));
     if (!f) throw new HttpError(404, "This link has expired. Open the file again from the app.");
-    const ext = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png" }[f.mime] ?? "bin";
+    const ext =
+      {
+        "application/pdf": "pdf",
+        "image/jpeg": "jpg",
+        "image/png": "png",
+        "image/webp": "webp",
+        "image/gif": "gif",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+        "application/msword": "doc",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+        "application/vnd.ms-excel": "xls",
+        "video/mp4": "mp4",
+        "video/quicktime": "mov",
+        "video/webm": "webm",
+        "audio/webm": "webm",
+        "audio/ogg": "ogg",
+        "audio/mp4": "m4a",
+        "audio/x-m4a": "m4a",
+        "audio/mpeg": "mp3",
+        "audio/wav": "wav",
+      }[f.mime] ?? "bin";
     res.writeHead(200, {
       ...headers,
       "Content-Type": f.mime,
-      "Content-Disposition": `inline; filename="${String(f.name).replace(/[^A-Za-z0-9._ -]/g, "_").replace(/\.(pdf|jpg|png)$/i, "")}.${ext}"`,
+      "Content-Disposition": `inline; filename="${String(f.name).replace(/[^A-Za-z0-9._ -]/g, "_").replace(new RegExp(`\\.${ext}$`, "i"), "")}.${ext}"`,
       "Cache-Control": "private, no-store",
     });
     res.end(await app.blobs.bytes(f.data));
