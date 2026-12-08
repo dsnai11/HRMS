@@ -68,6 +68,7 @@ import { registerBranding } from "./routes/branding.js";
 import { registerMapTiles } from "./routes/map-tiles.js";
 import { registerMeetings } from "./routes/meetings.js";
 import { registerRecruiterScorecard } from "./routes/recruiter-scorecard.js";
+import { registerCandidateChat } from "./routes/candidate-chat.js";
 import { registerCompetencies } from "./routes/competencies.js";
 import { registerTrainingSessions } from "./routes/training-sessions.js";
 import { registerSso } from "./routes/sso.js";
@@ -129,6 +130,7 @@ const STATIC = {
   "/timeplus.js": ["timeplus.js", "text/javascript"],
   "/ess-plus.js": ["ess-plus.js", "text/javascript"],
   "/chat.js": ["chat.js", "text/javascript"],
+  "/candidate-chats.js": ["candidate-chats.js", "text/javascript"],
   "/reports.js": ["reports.js", "text/javascript"],
   "/punchmap.js": ["punchmap.js", "text/javascript"],
   "/cases.js": ["cases.js", "text/javascript"],
@@ -156,6 +158,9 @@ const STATIC = {
   "/careers.js": ["careers.js", "text/javascript"],
   "/test.html": ["test.html", "text/html"],
   "/test.js": ["test.js", "text/javascript"],
+  "/candidate-chat.html": ["candidate-chat.html", "text/html"],
+  "/candidate-chat.js": ["candidate-chat.js", "text/javascript"],
+  "/chat-voice.js": ["chat-voice.js", "text/javascript"],
   "/agency.html": ["agency.html", "text/html"],
   "/agency.js": ["agency.js", "text/javascript"],
   "/letter.html": ["letter.html", "text/html"],
@@ -348,6 +353,7 @@ export function createApp({
     registerMapTiles,
     registerMeetings,
     registerRecruiterScorecard,
+    registerCandidateChat,
     registerCompetencies,
     registerTrainingSessions,
     registerSso,
@@ -414,9 +420,9 @@ export function createApp({
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "DENY",
       "Referrer-Policy": "no-referrer",
-      "Permissions-Policy": "geolocation=(self), camera=(self)",
+      "Permissions-Policy": "geolocation=(self), camera=(self), microphone=(self)",
       "Content-Security-Policy":
-        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; object-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'",
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'",
     };
     if (production) headers["Strict-Transport-Security"] = "max-age=31536000";
     const send = (status, data, extra = {}) => {

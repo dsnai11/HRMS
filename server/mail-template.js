@@ -23,6 +23,7 @@ export function actionLabel(url) {
   const u = String(url);
   if (/[?&]reset=/.test(u)) return "Reset password";
   if (/\/test\.html/.test(u)) return "Start the test";
+  if (/\/candidate-chat\.html/.test(u)) return "Open the chat";
   if (/\/join\.html/.test(u)) return "Complete your joining form";
   if (/\/alumni\.html/.test(u)) return "Open the alumni portal";
   if (/\/careers\.html\?[^#]*job=/.test(u)) return "View the job";

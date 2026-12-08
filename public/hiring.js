@@ -28,6 +28,7 @@ let hiringTab = "openings";
 const HIRING_TABS = {
   openings: "Openings",
   candidates: "Candidates",
+  chats: "Candidate chats",
   board: "Pipeline board",
   insights: "Recruitment insights",
   templates: "Email templates",
@@ -110,6 +111,7 @@ async function hiringPage(id) {
       .filter(
         ([k]) =>
           (k !== "assets" || has("assets.manage")) &&
+          (k !== "chats" || mayChat()) &&
           (k !== "credit" || has("credit.manage")),
       )
       .map(
@@ -184,6 +186,7 @@ async function hiringTabHtml(tab) {
     }</div>`;
   }
   if (tab === "changes") return await changesHtml();
+  if (tab === "chats") return await candidateChatsHtml();
   const rows = await api("/admin/exits");
   return `${await separationAdminHtml()}<div class="card"><div class="card-head"><div><h2>Exits</h2><p class="muted">Resignations and exits, with clearance and full and final settlement.</p></div><div class="actions"><button class="secondary" id="exit-settings">Settings</button><button id="new-exit">Start an exit</button></div></div>${
     rows.length
@@ -203,6 +206,8 @@ async function hiringWire(tab) {
     document.querySelectorAll(s).forEach((b) => (b.onclick = () => fn(b)));
   if (["board", "insights", "templates", "questions", "credit"].includes(tab)) {
     await recruitWire(tab);
+  } else if (tab === "chats") {
+    candidateChatsWire();
   } else if (tab === "openings") {
     recruitOpeningsWire();
     on("#new-opening", openingDialog);
@@ -437,7 +442,8 @@ async function candidateView(id) {
     ${pre ? preboardingPanel(pre) : ""}${credit && !c.user_id ? creditPanelHtml(credit) : ""}
     ${offer?.status === "accepted" && !c.user_id ? '<div class="actions spaced"><button id="hire">Hire and create the employee</button></div>' : ""}
     <h3>History</h3>${c.events.map((e) => `<div class="activity"><small>${time(e.created_at)} · ${esc(e.kind.replaceAll("_", " "))}${e.detail ? ` · ${esc(e.detail)}` : ""}${e.actor_name ? ` · ${esc(e.actor_name)}` : ""}</small></div>`).join("")}`;
-  viewDialog(c.name, html);
+  viewDialog(c.name, html + (await candidateChatsFor(id)));
+  candidateChatsForWire(c);
   const reopen = () => candidateView(id);
   if (c.opening_id && !c.user_id) aiCandidatePanel(id, reopen).catch(() => {});
   if (ex) {

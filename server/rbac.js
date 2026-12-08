@@ -43,6 +43,8 @@ const ADMIN = [
   "branding.manage",
   "audit.read",
   "roles.assign",
+  "candidatechat.use",
+  "candidatechat.oversee",
 ];
 const PERMISSIONS = {
   super_admin: [...ADMIN, "companies.manage"],
@@ -82,6 +84,8 @@ export const GRANTABLE = {
   "payroll.approve": ["Payroll", "Approve payroll runs"],
   "recruitment.manage": ["Hiring", "Openings, candidates and offers"],
   "credit.manage": ["Hiring", "Credit (CIBIL) checks"],
+  "candidatechat.use": ["Hiring", "Chat with candidates (send a private chat link, ask for documents, voice and files)"],
+  "candidatechat.oversee": ["Hiring", "See every recruiter's candidate chats, close them and hand them over"],
   "exit.manage": ["Hiring", "Exits and settlements"],
   "assets.manage": ["Hiring", "Company assets"],
   "performance.manage": ["Engagement", "Reviews and goals"],
