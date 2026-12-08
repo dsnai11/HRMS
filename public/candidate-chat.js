@@ -2,7 +2,7 @@
 // The link code stays after "#", so it is never sent to any server in a web address.
 const root = document.querySelector("#cc");
 const token = decodeURIComponent(location.hash.slice(1));
-const { esc, messageHtml, fillMedia, composer } = window.ChatKit;
+const { esc, messageHtml, fillMedia, composer, live, typingLine } = window.ChatKit;
 const deviceKey = () => localStorage.getItem(`cc:${token}`) || "";
 const headers = () => ({ "Content-Type": "application/json", "X-Chat-Device": deviceKey() });
 
@@ -26,6 +26,8 @@ function problem(text) {
 let view = null;
 let last = 0;
 let poller = null;
+let stream = null;
+let typingNote = null;
 
 function verifyForm(v) {
   root.innerHTML = `${head(v)}<div class="card"><h2>Hello ${esc(v.name)}</h2>
@@ -83,13 +85,58 @@ function chat(v) {
   if (v.status === "open")
     composer(root.querySelector("#cc-compose"), {
       requestItems: () => view.checklist || [],
+      onTyping: () => call("/typing", {}),
       onError: (t) => (root.querySelector("#cc-err").textContent = t),
       send: async (payload) => {
         root.querySelector("#cc-err").textContent = "";
         await call("/messages", payload);
-        await refresh();
+        await refreshSoon();
       },
     });
+}
+
+// One refresh at a time; a change that arrives meanwhile is fetched right after.
+let refreshing = null;
+let again = false;
+function refreshSoon() {
+  if (refreshing) {
+    again = true;
+    return refreshing;
+  }
+  refreshing = refresh()
+    .catch((e) => {
+      if (e.status === 401) load();
+    })
+    .finally(() => {
+      refreshing = null;
+      if (again) {
+        again = false;
+        refreshSoon();
+      }
+    });
+  return refreshing;
+}
+// A message the recruiter deleted while the page is open.
+function markDeleted(id) {
+  const b = root.querySelector(`.cc-msg[data-id="${id}"] .cc-bubble`);
+  if (!b) return;
+  [...b.children].forEach((c) => !c.matches(".cc-meta, .cc-who") && c.remove());
+  b.querySelector(".cc-meta")?.insertAdjacentHTML("beforebegin", '<em class="muted">Message deleted</em>');
+}
+function listen() {
+  stream?.stop();
+  const list = root.querySelector("#cc-list");
+  typingNote = list ? typingLine(list, `${view.recruiter} is typing…`) : null;
+  stream = live(`/api/candidate-chat/${encodeURIComponent(token)}/live`, {
+    headers: { "X-Chat-Device": deviceKey() },
+    onEvent: (e) => {
+      if (e.type === "typing") return typingNote?.show();
+      if (e.type === "gone" || e.type === "status") return load();
+      if (e.type === "deleted") markDeleted(e.id);
+      if (e.type === "message") typingNote?.hide();
+      refreshSoon();
+    },
+  });
 }
 
 async function refresh() {
@@ -110,6 +157,8 @@ async function refresh() {
 
 async function load() {
   clearInterval(poller);
+  stream?.stop();
+  stream = null;
   if (!token) return problem("This link is incomplete. Open the full link from the email HR sent you.");
   try {
     view = await call("");
@@ -119,13 +168,11 @@ async function load() {
   document.title = `${view.topic} · ${view.company}`;
   if (!view.verified) return verifyForm(view);
   chat(view);
-  // New messages every few seconds while the page is in front (and at once when it comes back).
+  // Messages arrive the moment they are sent; a slow check every 30 seconds is the safety net.
+  listen();
   poller = setInterval(() => {
-    if (document.hidden) return;
-    refresh().catch((e) => {
-      if (e.status === 401) load();
-    });
-  }, 5000);
+    if (!document.hidden) refreshSoon();
+  }, 30000);
 }
-document.addEventListener("visibilitychange", () => !document.hidden && view?.verified && refresh().catch(() => {}));
+document.addEventListener("visibilitychange", () => !document.hidden && view?.verified && refreshSoon());
 load();

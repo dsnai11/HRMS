@@ -16,6 +16,7 @@ const COMMON_DOCS = [
 const TOPICS = ["Documents for your application", "Joining documents", "About your interview", "About your offer", "Background verification"];
 let ccFilter = { status: "open", mine: "" };
 let ccTimer = null;
+let ccStream = null;
 
 async function candidateChatsHtml() {
   const q = new URLSearchParams({ ...(ccFilter.status ? { status: ccFilter.status } : {}), ...(ccFilter.mine ? { mine: "1" } : {}) });
@@ -90,6 +91,8 @@ function newCandidateChatDialog(c) {
 function stopCandidateChatPolling() {
   clearInterval(ccTimer);
   ccTimer = null;
+  ccStream?.stop();
+  ccStream = null;
 }
 
 async function candidateChatDialog(id) {
@@ -159,18 +162,60 @@ async function candidateChatDialog(id) {
       });
     add(fresh.messages);
   };
+  // One refresh at a time; a change that arrives meanwhile is fetched right after.
+  let refreshing = null;
+  let again = false;
+  const refreshSoon = () => {
+    if (refreshing) {
+      again = true;
+      return refreshing;
+    }
+    refreshing = refresh()
+      .catch(() => {})
+      .finally(() => {
+        refreshing = null;
+        if (again) {
+          again = false;
+          refreshSoon();
+        }
+      });
+    return refreshing;
+  };
   if (writable)
     ChatKit.composer(d.querySelector("#cc-compose"), {
       onError: (t) => notice(t, true),
+      onTyping: () => api(`/admin/candidate-chats/${id}/typing`, {}),
       send: async (payload) => {
         await api(`/admin/candidate-chats/${id}/messages`, payload);
-        await refresh();
+        await refreshSoon();
       },
     });
+  // Messages arrive the moment the candidate sends them; a slow check every 30 seconds is the
+  // safety net. Both stop when the chat window closes.
+  const typingNote = ChatKit.typingLine(box, `${who.name.split(/\s+/)[0]} is typing…`);
+  const markDeleted = (mid) => {
+    const b = box.querySelector(`.cc-msg[data-id="${mid}"] .cc-bubble`);
+    if (!b) return;
+    [...b.children].forEach((c) => !c.matches(".cc-meta, .cc-who") && c.remove());
+    b.querySelector(".cc-meta")?.insertAdjacentHTML("beforebegin", '<em class="muted">Message deleted</em>');
+  };
+  ccStream = ChatKit.live(`/api/admin/candidate-chats/${id}/live`, {
+    headers: activeCompany ? { "X-Company-Id": String(activeCompany) } : {},
+    onEvent: (e) => {
+      if (!document.body.contains(d)) return stopCandidateChatPolling();
+      if (e.type === "typing") return typingNote.show();
+      if (e.type === "gone") return;
+      // Closed, opened again or handed over by someone else: show it afresh.
+      if (e.type === "status") return candidateChatDialog(id);
+      if (e.type === "deleted") markDeleted(e.id);
+      if (e.type === "message") typingNote.hide();
+      refreshSoon();
+    },
+  });
   ccTimer = setInterval(() => {
     if (!document.body.contains(d)) return stopCandidateChatPolling();
-    if (!document.hidden) refresh().catch(() => {});
-  }, 5000);
+    if (!document.hidden) refreshSoon();
+  }, 30000);
   const on = (sel, fn) =>
     d.querySelector(sel)?.addEventListener("click", (e) => busy(e.currentTarget, fn));
   on("#cc-ask", async () => {

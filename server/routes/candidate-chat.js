@@ -80,6 +80,63 @@ export function registerCandidateChat(router, app) {
   const digits = (phone) => String(phone || "").replace(/\D/g, "");
   const mustVerify = (chat) => digits(JSON.parse(chat.identity).phone).length >= 4;
 
+  // ---- live updates: each open chat window keeps one connection; the server pushes a short
+  // event (new message, seen, typing, deleted, closed) and the page fetches what changed.
+  // Works on one server; if there are ever several, the pages' slow check still catches up.
+  const live = new Map(); // chat id -> Set of { res, side }
+  let liveCount = 0;
+  const MAX_LIVE = 2000;
+  const MAX_LIVE_PER_CHAT = 20;
+  const LIVE_FOR = 30 * 60000; // then the page reconnects (and is checked again)
+  function publish(chatId, event, only = null) {
+    const set = live.get(chatId);
+    if (!set) return;
+    const line = `data: ${JSON.stringify(event)}\n\n`;
+    for (const c of set) if (!only || c.side === only) c.res.write(line);
+  }
+  function dropLive(chatId, side) {
+    for (const c of live.get(chatId) ?? []) if (c.side === side) c.res.end();
+  }
+  function openLive(req, res, headers, chatId, side) {
+    const set = live.get(chatId) ?? new Set();
+    if (liveCount >= MAX_LIVE || set.size >= MAX_LIVE_PER_CHAT) throw new HttpError(503, "Too many open chat windows. The page will check for new messages every so often.");
+    req.setTimeout(0);
+    res.writeHead(200, {
+      ...headers,
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-store, no-transform",
+      "X-Accel-Buffering": "no",
+    });
+    res.write(": connected\n\n");
+    const conn = { res, side };
+    set.add(conn);
+    live.set(chatId, set);
+    liveCount += 1;
+    const ping = setInterval(() => res.write(": ping\n\n"), 15000);
+    const stop = setTimeout(() => res.end(), LIVE_FOR);
+    let gone = false;
+    const done = () => {
+      if (gone) return;
+      gone = true;
+      clearInterval(ping);
+      clearTimeout(stop);
+      set.delete(conn);
+      if (!set.size) live.delete(chatId);
+      liveCount -= 1;
+    };
+    res.on("close", done);
+    res.on("finish", done);
+  }
+  const typingSeen = new Map(); // `${chat}:${side}` -> last time it was sent on
+  function typing(chatId, side) {
+    const key = `${chatId}:${side}`;
+    const now = Date.now();
+    if (now - (typingSeen.get(key) ?? 0) < 2000) return;
+    typingSeen.set(key, now);
+    if (typingSeen.size > 5000) typingSeen.clear();
+    publish(chatId, { type: "typing", side }, side === "staff" ? "candidate" : "staff");
+  }
+
   // ---- identity: what HR and the candidate see to know they have the right person -----------------
   async function identityOf(c) {
     const o = c.opening_id ? await db.prepare("SELECT title,location FROM job_openings WHERE id=?").get(c.opening_id) : null;
@@ -182,6 +239,7 @@ export function registerCandidateChat(router, app) {
     await db
       .prepare(`UPDATE candidate_chats SET last_message_at=?,${sender === "staff" ? "staff_read_id" : "candidate_read_id"}=? WHERE id=?`)
       .run(when, id, chat.id);
+    publish(chat.id, { type: "message", side: sender === "staff" ? "staff" : "candidate", id });
     return { id, kind, created_at: when };
   }
 
@@ -334,8 +392,10 @@ export function registerCandidateChat(router, app) {
     const messages = await messagesOf(chat.id, after);
     const last = messages.at(-1)?.id ?? 0;
     // Only the owner reading marks the candidate's messages as read.
-    if (chat.owner_id === user.id && last > chat.staff_read_id)
+    if (chat.owner_id === user.id && last > chat.staff_read_id) {
       await db.prepare("UPDATE candidate_chats SET staff_read_id=? WHERE id=? AND staff_read_id<?").run(last, chat.id, last);
+      publish(chat.id, { type: "read", side: "staff", id: last }, "candidate");
+    }
     const owner = await db.prepare("SELECT name FROM users WHERE id=?").get(chat.owner_id);
     const cand = await db.prepare("SELECT stage,email,phone FROM candidates WHERE id=?").get(chat.candidate_id);
     return send(200, {
@@ -375,6 +435,7 @@ export function registerCandidateChat(router, app) {
     await db
       .prepare("INSERT INTO candidate_chat_messages(chat_id,sender,user_id,kind,body,created_at) VALUES(?,?,?,?,?,?)")
       .run(chat.id, "system", user.id, "text", "HR closed this chat. You can no longer send messages here.", nowIso());
+    publish(chat.id, { type: "status", status: "closed" });
     await audit("candidate_chat_closed", { id: chat.id });
     return send(200, { ok: true });
   });
@@ -385,6 +446,7 @@ export function registerCandidateChat(router, app) {
     await db
       .prepare("INSERT INTO candidate_chat_messages(chat_id,sender,user_id,kind,body,created_at) VALUES(?,?,?,?,?,?)")
       .run(chat.id, "system", user.id, "text", "HR opened this chat again.", nowIso());
+    publish(chat.id, { type: "status", status: "open" });
     await audit("candidate_chat_reopened", { id: chat.id });
     return send(200, { ok: true });
   });
@@ -397,6 +459,7 @@ export function registerCandidateChat(router, app) {
     if (!token) {
       token = await newToken(chat.id);
       await db.prepare("DELETE FROM candidate_chat_devices WHERE chat_id=?").run(chat.id);
+      dropLive(chat.id, "candidate");
     }
     const emailed = await sendInvite(await db.prepare("SELECT * FROM candidate_chats WHERE id=?").get(chat.id), token, null);
     await audit("candidate_chat_link_sent", { id: chat.id, new_link: Boolean(b.new_link) });
@@ -410,6 +473,7 @@ export function registerCandidateChat(router, app) {
     if (!token) {
       token = await newToken(chat.id);
       await db.prepare("DELETE FROM candidate_chat_devices WHERE chat_id=?").run(chat.id);
+      dropLive(chat.id, "candidate");
     }
     await audit("candidate_chat_link_copied", { id: chat.id });
     return send(200, { link: linkFor(token) });
@@ -427,6 +491,7 @@ export function registerCandidateChat(router, app) {
     await db
       .prepare("INSERT INTO candidate_chat_messages(chat_id,sender,user_id,kind,body,created_at) VALUES(?,?,?,?,?,?)")
       .run(chat.id, "system", user.id, "text", `${u.name} is now looking after this chat.`, nowIso());
+    publish(chat.id, { type: "status", status: chat.status });
     await audit("candidate_chat_handed_over", { id: chat.id, to: u.id });
     return send(200, { ok: true });
   });
@@ -446,6 +511,16 @@ export function registerCandidateChat(router, app) {
     });
     res.end(await app.blobs.bytes(m.file_data));
   };
+  // The open chat window listens here for changes as they happen.
+  router.get("/api/admin/candidate-chats/:id/live", {}, async ({ user, companyId, params, req, res, headers }) => {
+    const chat = await chatForStaff(user, companyId, params.id);
+    openLive(req, res, headers, chat.id, "staff");
+  });
+  router.post("/api/admin/candidate-chats/:id/typing", { concurrent: true }, async ({ user, companyId, params, send }) => {
+    const chat = await chatForStaff(user, companyId, params.id);
+    if (chat.status === "open" && (chat.owner_id === user.id || can(user, USE))) typing(chat.id, "staff");
+    return send(200, { ok: true });
+  });
   router.get("/api/admin/candidate-chats/files/:id", {}, async ({ user, companyId, params, res, headers }) => {
     const { m } = await messageForStaff(user, companyId, params.id);
     if (!m.file_data || m.deleted_at) throw new HttpError(404, "File not found.");
@@ -472,12 +547,13 @@ export function registerCandidateChat(router, app) {
     const { m } = await messageForStaff(user, companyId, params.id);
     if (m.sender !== "staff" || m.user_id !== user.id) throw new HttpError(403, "You can delete only your own messages.");
     await db.prepare("UPDATE candidate_chat_messages SET deleted_at=? WHERE id=?").run(nowIso(), m.id);
+    publish(m.chat_id, { type: "deleted", id: m.id });
     return send(200, { ok: true });
   });
 
   // ---- candidate side (public, by link) ------------------------------------------------------
-  async function chatByToken(req, token) {
-    rateLimit(`cchat-public:${clientIp(req)}`, 240);
+  async function chatByToken(req, token, limit = ["cchat-public", 240]) {
+    rateLimit(`${limit[0]}:${clientIp(req)}`, limit[1]);
     const chat = await db.prepare("SELECT * FROM candidate_chats WHERE token_hash=?").get(tokenHash(String(token)));
     if (!chat) throw new HttpError(404, "This chat link is not valid. Ask HR to send it again.");
     return chat;
@@ -491,8 +567,8 @@ export function registerCandidateChat(router, app) {
     if (d) await db.prepare("UPDATE candidate_chat_devices SET last_seen_at=? WHERE id=?").run(nowIso(), d.id);
     return Boolean(d);
   }
-  async function verifiedChat(req, token) {
-    const chat = await chatByToken(req, token);
+  async function verifiedChat(req, token, limit) {
+    const chat = await chatByToken(req, token, limit);
     if (!(await verified(req, chat))) throw new HttpError(401, "Confirm the last 4 digits of your mobile number first.");
     return chat;
   }
@@ -525,6 +601,7 @@ export function registerCandidateChat(router, app) {
       await db
         .prepare("UPDATE candidate_chats SET candidate_seen_at=?,candidate_read_id=GREATEST(candidate_read_id,?) WHERE id=?")
         .run(nowIso(), last, chat.id);
+      if (last > chat.candidate_read_id) publish(chat.id, { type: "read", side: "candidate", id: last }, "staff");
     }
     return send(200, view);
   });
@@ -553,6 +630,15 @@ export function registerCandidateChat(router, app) {
     await db.prepare("UPDATE candidate_chats SET candidate_seen_at=? WHERE id=?").run(nowIso(), chat.id);
     await tellOwner(await db.prepare("SELECT * FROM candidate_chats WHERE id=?").get(chat.id), r.id);
     return send(201, r);
+  });
+  router.get("/api/candidate-chat/:token/live", { public: true }, async ({ req, res, params, headers }) => {
+    const chat = await verifiedChat(req, params.token, ["cchat-live", 120]);
+    openLive(req, res, headers, chat.id, "candidate");
+  });
+  router.post("/api/candidate-chat/:token/typing", { public: true, concurrent: true }, async ({ req, params, send }) => {
+    const chat = await verifiedChat(req, params.token, ["cchat-typing", 600]);
+    if (chat.status === "open") typing(chat.id, "candidate");
+    return send(200, { ok: true });
   });
   router.get("/api/candidate-chat/:token/files/:id", { public: true }, async ({ req, params, res, headers }) => {
     const chat = await verifiedChat(req, params.token);
