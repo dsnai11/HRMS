@@ -22,6 +22,7 @@ import * as DocumentPicker from "expo-document-picker";
 import { File } from "expo-file-system";
 import { SupervisorScreen, openApprovalsAt, type ApprovalKind } from "./Supervisor";
 import { FieldForceCard } from "./FieldForce";
+import { CandidateChatsScreen } from "./CandidateChats";
 import { ClaimsScreen, TaxScreen } from "./Money";
 import { ResignationScreen } from "./Exit";
 import { PickSheet } from "./kit";
@@ -62,6 +63,10 @@ type Props = {
   onPassword: () => void;
   // Tells the app shell the person's details changed (a new photo), so the top bar updates.
   onProfileChanged?: () => void;
+  // The person's rights (from /me), and names used in chat templates.
+  permissions?: string[];
+  userName?: string;
+  companyName?: string;
 };
 
 type Payslip = {
@@ -217,6 +222,7 @@ export const SECTIONS = [
   "Resignation",
   "Performance",
   "Learning",
+  "Candidate chats",
 ] as const;
 export type Section = (typeof SECTIONS)[number];
 // The phone menu, grouped like the web portal and the company's earlier HR portal.
@@ -284,7 +290,13 @@ export const MENU: [string, [Section | "Punch", string][]][] = [
       ["Alerts", "Alerts"],
     ],
   ],
+  // Shown only to people with the "Chat with candidates" right (see HIDDEN_UNLESS).
+  ["Hiring", [["Candidate chats", "Candidate chats"]]],
 ];
+// Pages that need a right; the app shell leaves them out of the menu for everyone else.
+export const HIDDEN_UNLESS: Partial<Record<Section, string[]>> = {
+  "Candidate chats": ["candidatechat.use", "candidatechat.oversee"],
+};
 const inr = (n: number) =>
   "₹" +
   new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(n ?? 0);
@@ -375,6 +387,9 @@ export default function More({
   onSignOut,
   onPassword,
   onProfileChanged,
+  permissions = [],
+  userName = "",
+  companyName = "",
 }: Props) {
   const [unread, setUnread] = useState(0);
   const [chatUnread, setChatUnread] = useState(0);
@@ -438,6 +453,15 @@ export default function More({
       {section === "Resignation" && <ResignationScreen api={api} />}
       {section === "Performance" && <PerformanceScreen api={api} />}
       {section === "Learning" && <LearningScreen api={api} />}
+      {section === "Candidate chats" && (
+        <CandidateChatsScreen
+          api={api}
+          files={files}
+          canUse={permissions.includes("candidatechat.use")}
+          canOversee={permissions.includes("candidatechat.oversee")}
+          me={{ name: userName, company: companyName }}
+        />
+      )}
       {section === "Profile" && (
         <ProfileWithDetails
           api={api}

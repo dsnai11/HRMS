@@ -33,7 +33,7 @@ import Constants from "expo-constants";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
 import * as Notifications from "expo-notifications";
-import More, { MENU, type Section } from "./More";
+import More, { HIDDEN_UNLESS, MENU, type Section } from "./More";
 import TransferAck from "./TransferAck";
 import {
   SESSION_KEY,
@@ -99,6 +99,8 @@ type Profile = {
   od_allowed?: boolean;
   todayShift: Shift | null;
   device: { status: "pending" | "approved" | "revoked" } | null;
+  // What the person may do; pages that need a right are shown only to people who have it.
+  permissions?: string[];
 };
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -120,6 +122,7 @@ const MENU_ICON: Record<string, IconName> = {
   Employee: "person-outline",
   Growth: "trending-up-outline",
   Connect: "chatbubbles-outline",
+  Hiring: "people-outline",
 };
 const KEY = SESSION_KEY;
 const DEVICE_ID_KEY = "laxmi.hrms.device-id";
@@ -801,8 +804,20 @@ export default function Attendance() {
         : fix?.action === "out"
           ? "Punch Out"
           : "Punch In";
-  // Side menu: one group open at a time, starting with the group of the current page.
-  const currentGroup = MENU.find(([, items]) => items.some(([id]) => id === view))?.[0] ?? null;
+  // Side menu: pages that need a right appear only for people who have it.
+  const rights = profile?.permissions ?? [];
+  const menu = MENU.map(
+    ([group, items]) =>
+      [
+        group,
+        items.filter(([id]) => {
+          const need = id === "Punch" ? undefined : HIDDEN_UNLESS[id];
+          return !need || need.some((p) => rights.includes(p));
+        }),
+      ] as [string, (typeof items)[number][]],
+  ).filter(([, items]) => items.length > 0);
+  // One group open at a time, starting with the group of the current page.
+  const currentGroup = menu.find(([, items]) => items.some(([id]) => id === view))?.[0] ?? null;
   const shownGroup = menuGroup === undefined ? currentGroup : menuGroup;
   const toggleGroup = (group: string) => {
     tick();
@@ -919,7 +934,7 @@ export default function Attendance() {
                   </Pressable>
                 </View>
               )}
-              {MENU.map(([group, items]) => {
+              {menu.map(([group, items]) => {
                 const iconName = MENU_ICON[group] ?? "ellipse-outline";
                 const here = items.some(([id]) => id === view);
                 // A group with one page is a plain link; there is nothing to drop down.
@@ -1252,6 +1267,9 @@ export default function Attendance() {
                   onSignOut={() => void logout()}
                   onPassword={() => setChanging(true)}
                   onProfileChanged={() => void refresh().catch(() => {})}
+                  permissions={profile.permissions ?? []}
+                  userName={profile.user.name}
+                  companyName={profile.company?.name ?? ""}
                 />
               ) : (
                 <>

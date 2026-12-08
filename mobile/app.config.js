@@ -29,10 +29,8 @@ module.exports = {
         backgroundColor: "#ffffff",
         monochromeImage: "./assets/android-icon-monochrome.png",
       },
-      blockedPermissions: [
-        "android.permission.ACCESS_BACKGROUND_LOCATION",
-        "android.permission.RECORD_AUDIO",
-      ],
+      // The microphone is used only for voice messages in candidate chats (see expo-audio below).
+      blockedPermissions: ["android.permission.ACCESS_BACKGROUND_LOCATION"],
     },
     plugins: [
       "expo-router",
@@ -40,12 +38,25 @@ module.exports = {
       [
         "expo-image-picker",
         {
-          photosPermission: "Your photos are used only when you choose a profile photo.",
-          cameraPermission: "The camera is used only to take a selfie at punch time or a profile photo.",
-          microphonePermission: false,
+          photosPermission:
+            "Your photos are used only when you choose a profile photo or send a photo in a chat with a candidate.",
+          cameraPermission:
+            "The camera is used only to take a selfie at punch time, a profile photo, or a photo to send in a chat with a candidate.",
+          // Must not be false: false blocks the microphone on Android and removes the iPhone notice,
+          // which would stop voice messages in candidate chats.
+          microphonePermission:
+            "The microphone is used only when you record a voice message in a chat with a candidate.",
         },
       ],
       "expo-notifications",
+      [
+        "expo-audio",
+        {
+          microphonePermission:
+            "The microphone is used only when you record a voice message in a chat with a candidate.",
+          recordAudioAndroid: true,
+        },
+      ],
       [
         "expo-local-authentication",
         {
