@@ -1,9 +1,17 @@
 import net from "node:net";
 import { HttpError } from "./http.js";
-import { permissionsOf } from "./rbac.js";
+import { EDITABLE_ROLES, permissionsOf } from "./rbac.js";
 
 // A custom role's rights and branches, as authenticate() loads them for every request.
+// For HR, Payroll and Employee it loads the company's own rights when it changed them.
 export async function loadRole(db, user) {
+  if (EDITABLE_ROLES.includes(user.role)) {
+    const row = await db
+      .prepare("SELECT permissions FROM role_rights WHERE company_id=? AND role=?")
+      .get(user.company_id, user.role);
+    if (row) user.role_permissions = JSON.parse(row.permissions);
+    return user;
+  }
   if (user.role !== "custom") return user;
   const role = await db
     .prepare("SELECT name,permissions,branch_ids FROM custom_roles WHERE id=? AND company_id=?")

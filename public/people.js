@@ -61,20 +61,38 @@ async function rolesPage(id) {
         ? `<div class="table-wrap"><table><thead><tr><th>Role</th><th>People</th><th>Branches</th><th>Rights</th><th></th></tr></thead><tbody>${data.custom
             .map(
               (r) =>
-                `<tr><td><strong>${esc(r.name)}</strong>${r.description ? `<small>${esc(r.description)}</small>` : ""}</td><td>${r.members}</td><td><small>${where(r.branch_ids)}</small></td><td><small>${rights(r.permissions)}</small></td><td><button class="secondary" data-role-edit="${r.id}">Edit</button> <button class="ghost" data-role-del="${r.id}">Delete</button></td></tr>`,
+                `<tr><td><strong>${esc(r.name)}</strong>${r.description ? `<small>${esc(r.description)}</small>` : ""}</td><td>${r.members}</td><td><small>${where(r.branch_ids)}</small></td><td class="rights-cell"><small>${rights(r.permissions)}</small></td><td><button class="secondary" data-role-edit="${r.id}">Edit</button> <button class="ghost" data-role-del="${r.id}">Delete</button></td></tr>`,
             )
             .join("")}</tbody></table></div>`
         : empty(
             "No roles of your own yet",
             "Make one, for example \"HR Executive\" who can manage leave and attendance but not payroll.",
           )
-    }</div><div class="card"><h2>Built-in roles</h2><p class="muted">These are fixed. Anyone with people reporting to them also gets their team's approvals.</p><div class="table-wrap"><table><thead><tr><th>Role</th><th>People</th><th>Rights</th></tr></thead><tbody>${data.built_in
+    }</div><div class="card"><h2>Built-in roles</h2><p class="muted">You can change what HR, Payroll and Employee can do. A change applies to everyone with that role at once. Administrators always keep every right. Anyone with people reporting to them also gets their team's approvals.</p><div class="table-wrap"><table><thead><tr><th>Role</th><th>People</th><th>Rights</th><th></th></tr></thead><tbody>${data.built_in
       .map(
         (r) =>
-          `<tr><td><strong>${esc(ROLE_LABELS[r.role])}</strong></td><td>${r.members}</td><td><small>${r.role === "admin" ? "Everything, including roles and rights" : rights(r.permissions)}</small></td></tr>`,
+          `<tr><td><strong>${esc(ROLE_LABELS[r.role])}</strong>${r.edited ? ' <span class="pill">Changed</span>' : ""}</td><td>${r.members}</td><td class="rights-cell"><small>${r.role === "admin" ? "Everything, including roles and rights" : rights(r.permissions)}</small></td><td>${r.editable ? `<button class="secondary" data-builtin-edit="${r.role}">Edit</button>${r.edited ? ` <button class="ghost" data-builtin-reset="${r.role}">Reset to standard</button>` : ""}` : '<small class="muted">Fixed</small>'}</td></tr>`,
       )
       .join("")}</tbody></table></div></div>`;
   const groups = [...new Set(data.permissions.map((p) => p.group))];
+  // Tick-boxes for every right, grouped, with the given ones ticked.
+  const permChecks = (have) =>
+    groups
+      .map(
+        (g) =>
+          `<div class="full"><strong>${esc(g)}</strong><div class="check-grid">${data.permissions
+            .filter((p) => p.group === g)
+            .map(
+              (p) =>
+                `<label class="check"><input type="checkbox" name="perm:${p.key}" ${have.includes(p.key) ? "checked" : ""}> ${esc(p.label)}</label>`,
+            )
+            .join("")}</div></div>`,
+      )
+      .join("");
+  const ticked = (f) =>
+    Object.keys(f)
+      .filter((k) => k.startsWith("perm:"))
+      .map((k) => k.slice(5));
   const roleDialog = (
     r = { name: "", description: "", permissions: [], branch_ids: [] },
   ) =>
@@ -89,25 +107,12 @@ async function rolesPage(id) {
               )
               .join("")}</div></div>`
           : ""
-      }${groups
-        .map(
-          (g) =>
-            `<div class="full"><strong>${esc(g)}</strong><div class="check-grid">${data.permissions
-              .filter((p) => p.group === g)
-              .map(
-                (p) =>
-                  `<label class="check"><input type="checkbox" name="perm:${p.key}" ${r.permissions.includes(p.key) ? "checked" : ""}> ${esc(p.label)}</label>`,
-              )
-              .join("")}</div></div>`,
-        )
-        .join("")}`,
+      }${permChecks(r.permissions)}`,
       async (f) => {
         const body = {
           name: f.name,
           description: f.description,
-          permissions: Object.keys(f)
-            .filter((k) => k.startsWith("perm:"))
-            .map((k) => k.slice(5)),
+          permissions: ticked(f),
           branch_ids: Object.keys(f)
             .filter((k) => k.startsWith("branch:"))
             .map((k) => Number(k.slice(7))),
@@ -118,6 +123,37 @@ async function rolesPage(id) {
       },
     );
   document.querySelector("#new-role").onclick = () => roleDialog();
+  // Built-in roles: the same tick-boxes, applied to everyone with the role.
+  document.querySelectorAll("[data-builtin-edit]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        const r = data.built_in.find((x) => x.role === b.dataset.builtinEdit);
+        const name = ROLE_LABELS[r.role];
+        dialog(
+          `Edit the ${name} role`,
+          `<p class="full callout"><strong>This changes ${r.members} ${r.members === 1 ? "person" : "people"} at once.</strong> Everyone with the ${esc(name)} role gets exactly the rights ticked here from their next click. For example, ticking “Chat with candidates” gives it to every ${esc(name)} user. To give a right to only some people, make a role of your own instead.</p><p class="full muted">A right to change something includes seeing it. Reset to standard at any time to undo.</p>${permChecks(r.permissions)}`,
+          async (f) => {
+            const list = ticked(f);
+            const gone = r.permissions.filter((p) => !list.includes(p)).length;
+            if (gone && !confirm(`Take ${gone} right(s) away from everyone with the ${name} role?`))
+              throw new Error("Nothing was changed. Tick the rights back on, or press Save again to confirm.");
+            await api(`/admin/roles/built-in/${r.role}`, { permissions: list }, "PUT");
+            notice(`${name} role updated.`);
+          },
+        );
+      }),
+  );
+  document.querySelectorAll("[data-builtin-reset]").forEach(
+    (b) =>
+      (b.onclick = () =>
+        busy(b, async () => {
+          const name = ROLE_LABELS[b.dataset.builtinReset];
+          if (!confirm(`Put the ${name} role back to its standard rights? This applies to everyone with it.`)) return;
+          await api(`/admin/roles/built-in/${b.dataset.builtinReset}`, undefined, "DELETE");
+          notice(`${name} role is back to standard.`);
+          await render();
+        })),
+  );
   // Ready-made HR roles: tick the ones the company needs, then adjust them like any role.
   document.querySelector("#add-standard").onclick = (e) =>
     busy(e.target, async () => {

@@ -1,4 +1,4 @@
-import { can, permissionsFor } from "./rbac.js";
+import { can, rowPermissions } from "./rbac.js";
 import { mayDecide } from "./approval.js";
 import { withDelegates } from "./delegation.js";
 
@@ -48,16 +48,15 @@ export async function stepApprovers(db, companyId, requesterId, step) {
 export async function hrApprovers(db, companyId, exceptId = 0) {
   const rows = await db
     .prepare(
-      `SELECT u.id,u.role,u.branch_id,r.permissions,r.branch_ids FROM users u LEFT JOIN custom_roles r ON r.id=u.custom_role_id
-       WHERE u.company_id=? AND u.active=1 AND u.id<>? AND u.role IN ('admin','hr','custom')`,
+      `SELECT u.id,u.role,u.branch_id,r.permissions,r.branch_ids,rr.permissions role_perms FROM users u
+       LEFT JOIN custom_roles r ON r.id=u.custom_role_id
+       LEFT JOIN role_rights rr ON rr.company_id=u.company_id AND rr.role=u.role
+       WHERE u.company_id=? AND u.active=1 AND u.id<>?
+         AND (u.role IN ('admin','hr','custom') OR rr.role IS NOT NULL)`,
     )
     .all(companyId, exceptId);
   return rows
-    .filter((u) =>
-      u.role === "custom"
-        ? JSON.parse(u.permissions || "[]").includes("leave.approve")
-        : permissionsFor(u.role).includes("leave.approve"),
-    )
+    .filter((u) => rowPermissions(u).includes("leave.approve"))
     .map((u) => u.id);
 }
 
