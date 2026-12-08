@@ -135,7 +135,7 @@ async function hiringTabHtml(tab) {
     ]);
     return `${requisitionsCard(rows)}${careersCard()}<div class="stats"><div class="stat"><div class="stat-label">Open positions</div><div class="stat-value">${summary.open_positions}</div></div>${["applied", "screening", "interview", "offer", "hired"].map((s) => `<div class="stat"><div class="stat-label">${STAGE[s]}</div><div class="stat-value">${summary.stages[s] ?? 0}</div></div>`).join("")}</div><div class="card"><div class="card-head"><div><h2>Job openings</h2></div><div class="actions"><button class="secondary" id="job-boards">Job boards</button> <button class="secondary" id="video-meet">Video interviews</button><button id="new-opening">New opening</button></div></div>${
       rows.length
-        ? `<div class="table-wrap"><table><thead><tr><th>Title</th><th>Department</th><th>Positions</th><th>In process</th><th>Filled</th><th>Status</th><th></th></tr></thead><tbody>${rows.map((o) => `<tr><td>${esc(o.title)}<small>${esc(o.branch_name || "")}${o.hiring_manager_name ? ` · ${esc(o.hiring_manager_name)}` : ""}${o.recruiter_name ? ` · Recruiter: ${esc(o.recruiter_name)}` : ""}</small></td><td>${esc(o.department_name || "—")}</td><td>${o.positions}</td><td>${o.in_process}</td><td>${o.filled}</td><td><span class="pill ${o.status === "open" ? "" : "neutral"}">${esc(o.status.replace("_", " "))}</span>${o.published ? ' <span class="pill">Public</span>' : ""}${o.approval_status === "pending_approval" ? ' <span class="pill neutral">Needs approval</span>' : ""}</td><td><button class="secondary" data-opening="${o.id}" data-status="${o.status}">${o.status === "open" ? "Close" : "Reopen"}</button> <button class="ghost" data-add-cand="${o.id}">Add candidate</button> <button class="ghost" data-opening-details="${o.id}">Details</button> <button class="ghost" data-posting="${o.id}">Posting text</button> <button class="ghost" data-apply-link="${o.id}" data-title="${esc(o.title)}" data-published="${o.published ? 1 : 0}" data-approved="${o.approval_status === "approved" ? 1 : 0}" data-status="${o.status}" data-closing="${esc(o.closing_date || "")}">Apply link</button> <button class="ghost" data-automation="${o.id}">Automation${o.auto_pipeline ? " ✓" : ""}</button>${o.published && o.status === "open" ? ` <button class="ghost" data-boards="${o.id}">Post to job boards</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+        ? `<div class="table-wrap"><table><thead><tr><th>Title</th><th>Department</th><th>Positions</th><th>In process</th><th>Filled</th><th>Status</th><th></th></tr></thead><tbody>${rows.map((o) => `<tr><td>${esc(o.title)}<small>${esc(o.branch_name || "")}${o.hiring_manager_name ? ` · ${esc(o.hiring_manager_name)}` : ""}${o.recruiter_name ? ` · Recruiter: ${esc(o.recruiter_name)}` : ""}</small></td><td>${esc(o.department_name || "—")}</td><td>${o.positions}</td><td>${o.in_process}</td><td>${o.filled}</td><td><span class="pill ${o.status === "open" ? "" : "neutral"}">${esc(o.status.replace("_", " "))}</span>${o.published ? ' <span class="pill">Public</span>' : ""}${o.approval_status === "pending_approval" ? ' <span class="pill neutral">Needs approval</span>' : ""}</td><td><button class="secondary" data-opening="${o.id}" data-status="${o.status}">${o.status === "open" ? "Close" : "Reopen"}</button> <button class="ghost" data-add-cand="${o.id}">Add candidate</button> <button class="ghost" data-opening-details="${o.id}">Details</button> <button class="ghost" data-posting="${o.id}">Posting text</button> <button class="ghost" data-apply-link="${o.id}" data-title="${esc(o.title)}" data-published="${o.published ? 1 : 0}" data-approved="${o.approval_status === "approved" ? 1 : 0}" data-status="${o.status}" data-closing="${esc(o.closing_date || "")}">Apply link</button> <button class="ghost" data-automation="${o.id}">Automation${o.auto_pipeline ? " ✓" : ""}</button> <button class="ghost danger" data-delete-opening="${o.id}" data-title="${esc(o.title)}">Delete</button>${o.published && o.status === "open" ? ` <button class="ghost" data-boards="${o.id}">Post to job boards</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
         : empty("No openings", "Create an opening, then add candidates to it.")
     }</div>`;
   }
@@ -211,6 +211,21 @@ async function hiringWire(tab) {
   } else if (tab === "openings") {
     recruitOpeningsWire();
     on("#new-opening", openingDialog);
+    each("[data-delete-opening]", (b) =>
+      busy(b, async () => {
+        const id = b.dataset.deleteOpening;
+        if (!confirm(`Delete the opening "${b.dataset.title}"? Its apply link stops working. This cannot be undone.`)) return;
+        try {
+          await api(`/admin/openings/${id}`, undefined, "DELETE");
+        } catch (e) {
+          if (e.code !== "opening_has_candidates") throw e;
+          if (!confirm(`${e.message}\n\nDelete the opening and keep its candidates?`)) return;
+          await api(`/admin/openings/${id}?candidates=keep`, undefined, "DELETE");
+        }
+        notice("Opening deleted.");
+        render();
+      }),
+    );
     each("[data-opening]", (b) =>
       busy(b, async () => {
         await withClosingDate((dated) =>

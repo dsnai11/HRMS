@@ -5542,3 +5542,6 @@ tr.clickable {
     margin-right: auto;
   }
 }
+button.ghost.danger {
+  color: #c0392b;
+}
