@@ -96,6 +96,11 @@ export const DEFAULT_TEMPLATES = {
     subject: "{{company}} HR: {{topic}}",
     body: "Dear {{name}},\n\n{{recruiter}} from the {{company}} HR team has opened a private chat with you about your application for {{position}}.\n\n{{details}}\n\nOpen the chat here:\n\n{{link}}\n\n{{company}}",
   },
+  chat_approach: {
+    label: "Approach a candidate (link to a private chat)",
+    subject: "{{company}}: an opportunity as {{position}}",
+    body: "Dear {{name}},\n\nI am {{recruiter}} from the {{company}} HR team. We came across your profile and believe you could be a good fit for our opening for {{position}}.\n\nWe would like to tell you more about the role and hear about your experience. Please reply in the private chat below whenever it suits you.\n\n{{details}}\n\nOpen the chat here:\n\n{{link}}\n\nIf you are not interested, you can simply ignore this email, or tell us in the chat and we will not contact you again about it.\n\n{{company}}",
+  },
   chat_message: {
     label: "New message in the HR chat",
     subject: "New message from {{company}} HR",

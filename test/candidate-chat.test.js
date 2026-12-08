@@ -364,3 +364,59 @@ test("candidate chat updates both sides as it happens: messages, seen, typing, d
   assert.equal((await candidate.next("status")).status, "closed");
   assert.equal((await staff.next("status")).status, "closed");
 });
+
+test("HR approaches a new candidate: resume HR already has, no 'application received' email, an approach chat email", async (t) => {
+  useEnv(t, { APP_URL: "https://hr.example.test", DATA_ENCRYPTION_KEY: randomBytes(32).toString("base64") });
+  const { call, people, mails, owner, db } = await world(t);
+  const opening = (await call("/admin/openings", { title: "Credit Officer", location: "Jaipur" }, owner)).data.id;
+
+  // Added by HR with the resume they have, marked as approached: no acknowledgement email.
+  mails.length = 0;
+  const added = await call(
+    "/admin/candidates",
+    { name: "Kavya Rao", email: "kavya@example.test", phone: "9829054321", opening_id: opening, approach: true, resume: { name: "Kavya CV.pdf", mime: "application/pdf", data: PDF } },
+    owner,
+  );
+  assert.equal(added.status, 201, JSON.stringify(added.data));
+  const cand = added.data.id;
+  assert.equal(mails.length, 0, "someone who has not applied is not thanked for applying");
+  const c = (await call(`/admin/candidates/${cand}`, undefined, owner)).data;
+  assert.equal(c.source, "Approached by HR");
+  const files = (await call(`/admin/candidates/${cand}/files`, undefined, owner)).data;
+  assert.deepEqual(files.map((f) => [f.kind, f.name]), [["resume", "Kavya CV.pdf"]]);
+  // A file that is not what it says is refused.
+  const fake = await call("/admin/candidates", { name: "Bad File", resume: { name: "cv.pdf", mime: "application/pdf", data: EXE } }, owner);
+  assert.equal(fake.status, 400);
+
+  // The recruiter opens the chat with the approach template: the email introduces the role.
+  mails.length = 0;
+  const open = await call(
+    `/admin/candidates/${cand}/chats`,
+    { topic: "An opportunity at Alpha Ltd: Credit Officer", message: "Hello Kavya, we came across your profile.", approach: true },
+    people.rec.token,
+  );
+  assert.equal(open.status, 201, JSON.stringify(open.data));
+  assert.equal(mails.length, 1);
+  const [, to, subject, body] = mails[0];
+  assert.equal(to, "kavya@example.test");
+  assert.equal(subject, "Alpha Ltd: an opportunity as Credit Officer");
+  assert.match(body, /We came across your profile and believe you could be a good fit for our opening for Credit Officer/);
+  assert.match(body, /Message: Hello Kavya, we came across your profile\./);
+  assert.match(body, /simply ignore this email/);
+  assert.doesNotMatch(body, /your application/);
+  assert.ok(linkIn(mails[0]), "the email carries the private chat link");
+  // "Send link again" sends the same approach email.
+  mails.length = 0;
+  assert.equal((await call(`/admin/candidate-chats/${open.data.id}/resend`, {}, people.rec.token)).status, 200);
+  assert.equal(mails[0][2], "Alpha Ltd: an opportunity as Credit Officer");
+  const ev = await db.prepare("SELECT detail FROM candidate_events WHERE candidate_id=? AND kind='chat_opened'").get(cand);
+  assert.match(ev.detail, /^Approached: /);
+
+  // An ordinary candidate added by hand still gets the usual emails.
+  mails.length = 0;
+  const usual = (await call("/admin/candidates", { name: "Applied Person", email: "applied@example.test", opening_id: opening }, owner)).data.id;
+  assert.match(mails[0][2], /We received your application/);
+  mails.length = 0;
+  await call(`/admin/candidates/${usual}/chats`, { topic: "Documents for your application" }, people.rec.token);
+  assert.match(mails[0][2], /Alpha Ltd HR: Documents for your application/);
+});

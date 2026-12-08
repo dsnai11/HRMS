@@ -32,7 +32,7 @@ const RESUME_TYPES = {
 const hash = (k) => createHash("sha256").update(k).digest("hex");
 const digits = (p) => String(p ?? "").replace(/\D/g, "").slice(-10);
 
-function resumeFile(r) {
+export function resumeFile(r) {
   if (!r) return null;
   const mime = oneOf(r.mime, "Resume type", Object.keys(RESUME_TYPES));
   const data = string(r.data, "Resume", 4_000_000);

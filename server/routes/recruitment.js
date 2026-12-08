@@ -22,6 +22,8 @@ import {
   setColumns,
 } from "./recruitment-plus.js";
 import { createInvite } from "./preboarding.js";
+import { resumeFile } from "./rms.js";
+import { applyResume, needsOcr, readResumeLater } from "../resume-parse.js";
 import { creditGate } from "./credit.js";
 import { notifyOwnerGroups } from "./onboarding-plus.js";
 import { assignJoinerCourses } from "./learning.js";
@@ -406,10 +408,15 @@ export function registerRecruitment(router, app) {
     "/api/admin/candidates",
     { perm: "recruitment.manage" },
     async ({ user, companyId, body, send, audit }) => {
-      const b = await body();
+      const b = await body(6_000_000);
       const f = await candidateFields(b, companyId);
       const extras = candidateExtras(b);
       if (!f.name) throw new HttpError(400, "Name is required.");
+      // A resume HR already has (PDF, Word or a photo, up to 3 MB).
+      const file = resumeFile(b.resume);
+      // HR is reaching out to someone who has not applied: no "application received" email.
+      const approach = b.approach === true;
+      if (approach && !f.source) f.source = "Approached by HR";
       if (
         f.email &&
         (await db
@@ -453,17 +460,31 @@ export function registerRecruitment(router, app) {
           user.id,
         );
         await setColumns(db, "candidates", id, extras);
+        if (file)
+          await db
+            .prepare("INSERT INTO candidate_files(candidate_id,kind,name,mime,size,data,created_at) VALUES(?,?,?,?,?,?,?)")
+            .run(id, "resume", file.name, file.mime, file.size, await app.blobs.put(file.data, "resumes"), nowIso());
         await rescoreCandidate(db, id);
-        await audit("candidate_added", { id, name: f.name });
+        await audit("candidate_added", { id, name: f.name, ...(approach ? { approach: true } : {}) });
         return id;
       });
-      if (f.email)
+      // Read the resume for skills and the match score; a photo or scan is read in the background.
+      let reading = false;
+      if (file) {
+        const bytes = Buffer.from(file.data, "base64");
+        const read = await applyResume(db, id, bytes, file.mime, { rescore: rescoreCandidate, actorId: user.id, at: nowIso() }).catch(() => null);
+        if (!read && needsOcr(file.mime)) {
+          readResumeLater(db, id, bytes, file.mime, { rescore: rescoreCandidate, at: nowIso() });
+          reading = true;
+        }
+      }
+      if (f.email && !approach)
         await candidateMail(
           app,
           await db.prepare("SELECT * FROM candidates WHERE id=?").get(id),
           "acknowledgement",
         );
-      return send(201, { id });
+      return send(201, { id, reading });
     },
   );
   router.get(

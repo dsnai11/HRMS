@@ -367,9 +367,20 @@ async function candidateDialogNew(openingId) {
   );
   dialog(
     "Add a candidate",
-    `${input("name", "Name", "", "required maxlength=100")}${input("email", "Email", "", 'type="email"')}${input("phone", "Phone")}<label>Opening<select name="opening_id"><option value="">— None —</option>${openings.map((o) => `<option value="${o.id}" ${o.id === openingId ? "selected" : ""}>${esc(o.title)}</option>`).join("")}</select></label>${input("source", "Source (referral, portal…)")}${input("expected_ctc", "Expected pay (₹ a year)", "", 'type="number" min="0"')}${input("notice_days", "Notice period (days)", "", 'type="number" min="0" max="365"')}${input("resume_url", "Resume link")}${input("qualification", "Qualification")}${input("experience_years", "Experience (years)", "", 'type="number" min="0" step="0.5"')}<label class="full">Skills, separated by commas<input name="skills" maxlength="600"></label><label class="full">Notes<input name="notes" maxlength="2000"></label>`,
+    `${input("name", "Name", "", "required maxlength=100")}${input("email", "Email", "", 'type="email"')}${input("phone", "Phone")}<label>Opening<select name="opening_id"><option value="">— None —</option>${openings.map((o) => `<option value="${o.id}" ${o.id === openingId ? "selected" : ""}>${esc(o.title)}</option>`).join("")}</select></label>${input("source", "Source (referral, portal…)")}${input("expected_ctc", "Expected pay (₹ a year)", "", 'type="number" min="0"')}${input("notice_days", "Notice period (days)", "", 'type="number" min="0" max="365"')}<label class="full">Resume file you already have (PDF, Word or a photo, up to 3 MB)<input type="file" name="resume_file" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"></label>${input("resume_url", "Resume link")}${input("qualification", "Qualification")}${input("experience_years", "Experience (years)", "", 'type="number" min="0" step="0.5"')}<label class="full">Skills, separated by commas<input name="skills" maxlength="600"></label><label class="full">Notes<input name="notes" maxlength="2000"></label><label class="check full"><input type="checkbox" name="approach"> <span>We are approaching this person: they have not applied<small>Their profile matches the opening. No "application received" email is sent${has("candidatechat.use") ? ", and a chat opens next with a ready approach message you can change and send" : ""}.</small></span></label>`,
     async (b) => {
       const body = {};
+      const approach = b.approach === "on";
+      delete b.approach;
+      delete b.resume_file;
+      const file = document.querySelector("dialog input[name=resume_file]").files[0];
+      if (file) {
+        const ext = file.name.split(".").pop().toLowerCase();
+        if (!RESUME_MIME[ext]) throw new Error("Use a PDF, Word file or a photo for the resume.");
+        if (file.size > 3 * 1024 * 1024) throw new Error("The resume is larger than 3 MB.");
+        body.resume = { name: file.name, mime: RESUME_MIME[ext], data: await toB64(file) };
+      }
+      if (approach) body.approach = true;
       for (const [k, v] of Object.entries(b))
         if (v !== "")
           body[k] = [
@@ -380,8 +391,14 @@ async function candidateDialogNew(openingId) {
           ].includes(k)
             ? Number(v)
             : v;
-      await api("/admin/candidates", body);
-      notice("Candidate added.");
+      const r = await api("/admin/candidates", body);
+      notice(r.reading ? "Candidate added. The resume is a photo or scan: it is being read and the match score will update in a minute." : "Candidate added.");
+      // Approaching someone: go straight on to the chat, with the approach message ready.
+      if (approach && has("candidatechat.use") && body.email)
+        setTimeout(async () => {
+          const c = await api(`/admin/candidates/${r.id}`);
+          newCandidateChatDialog(c, { starter: "approach" });
+        }, 0);
     },
   );
 }
