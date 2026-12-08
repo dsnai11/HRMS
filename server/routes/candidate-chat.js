@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { HttpError, clientIp, integer, string } from "../http.js";
 import { tokenHash } from "../db.js";
 import { can } from "../rbac.js";
+import { loadRole } from "../security-policy.js";
 import { decryptJson, encryptJson, encryptionKey } from "../crypto-store.js";
 import { candidateMail } from "./recruitment-plus.js";
 
@@ -420,8 +421,7 @@ export function registerCandidateChat(router, app) {
     const to = integer(Number((await body()).owner_id));
     const u = await db.prepare("SELECT * FROM users WHERE id=? AND company_id=? AND active=1").get(to, companyId);
     if (!u) throw new HttpError(404, "That person was not found.");
-    const r = u.role === "custom" ? await db.prepare("SELECT permissions FROM custom_roles WHERE id=?").get(u.custom_role_id) : null;
-    if (!can({ ...u, custom_permissions: r ? JSON.parse(r.permissions) : [] }, USE))
+    if (!can(await loadRole(db, { ...u }), USE))
       throw new HttpError(400, `${u.name} does not have the right to chat with candidates.`);
     await db.prepare("UPDATE candidate_chats SET owner_id=?,staff_read_id=0 WHERE id=?").run(u.id, chat.id);
     await db

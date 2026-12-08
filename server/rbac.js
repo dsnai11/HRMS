@@ -56,10 +56,22 @@ const PERMISSIONS = {
 };
 
 export const permissionsFor = (role) => PERMISSIONS[role] ?? [];
+// Built-in roles a company may change the rights of. Administrators always keep theirs.
+export const EDITABLE_ROLES = ["hr", "payroll", "employee"];
 export const permissionsOf = (user) =>
   user.role === "custom"
     ? (user.custom_permissions ?? [])
-    : permissionsFor(user.role);
+    : EDITABLE_ROLES.includes(user.role) && user.role_permissions
+      ? user.role_permissions
+      : permissionsFor(user.role);
+// Rights of a user row read straight from the database (not the signed-in user):
+// `permissions` is the custom role's list, `role_perms` the company's built-in change.
+export const rowPermissions = (u) =>
+  u.role === "custom"
+    ? JSON.parse(u.permissions || "[]")
+    : u.role_perms && EDITABLE_ROLES.includes(u.role)
+      ? JSON.parse(u.role_perms)
+      : permissionsFor(u.role);
 export const can = (user, permission) =>
   permissionsOf(user).includes(permission);
 
