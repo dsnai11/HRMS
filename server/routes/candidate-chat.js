@@ -280,7 +280,8 @@ export function registerCandidateChat(router, app) {
         "• The chat stays open until our HR team closes it. Use the same link each time.",
       ].join("\n"),
     ].join("\n\n");
-    return candidateMail(app, c, "chat_invite", { details, link: linkFor(token), topic: chat.topic, recruiter: owner.name }, undefined);
+    const key = chat.invite_key === "chat_approach" ? "chat_approach" : "chat_invite";
+    return candidateMail(app, c, key, { details, link: linkFor(token), topic: chat.topic, recruiter: owner.name }, undefined);
   }
 
   // A new message from the recruiter: the candidate gets an email with the link, not for every
@@ -359,6 +360,9 @@ export function registerCandidateChat(router, app) {
     const topic = string(b.topic, "Topic", 120).trim();
     const note = typeof b.message === "string" && b.message.trim() ? string(b.message, "Message", 2000).trim() : null;
     const docs = Array.isArray(b.documents) ? b.documents.map((d) => String(d).trim()).filter(Boolean) : [];
+    // "approach": HR is reaching out first, so the email introduces the role instead of
+    // talking about an application.
+    const inviteKey = b.approach === true ? "chat_approach" : "chat_invite";
     const token = randomBytes(24).toString("base64url");
     const key = encryptionKey();
     const id = await transaction(async () => {
@@ -366,9 +370,9 @@ export function registerCandidateChat(router, app) {
         (
           await db
             .prepare(
-              "INSERT INTO candidate_chats(company_id,candidate_id,owner_id,topic,identity,token_hash,token_enc,created_by,created_at,last_message_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+              "INSERT INTO candidate_chats(company_id,candidate_id,owner_id,topic,identity,token_hash,token_enc,created_by,created_at,last_message_at,invite_key) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             )
-            .run(companyId, c.id, user.id, topic, JSON.stringify(await identityOf(c)), tokenHash(token), key ? encryptJson({ token }, key) : null, user.id, nowIso(), nowIso())
+            .run(companyId, c.id, user.id, topic, JSON.stringify(await identityOf(c)), tokenHash(token), key ? encryptJson({ token }, key) : null, user.id, nowIso(), nowIso(), inviteKey)
         ).lastInsertRowid,
       );
       return chatId;
@@ -377,12 +381,12 @@ export function registerCandidateChat(router, app) {
     if (note) await addMessage(chat, "staff", user.id, { body: note });
     if (docs.length) await addMessage(chat, "staff", user.id, { request_items: docs, body: "" });
     chat = await db.prepare("SELECT * FROM candidate_chats WHERE id=?").get(id);
-    const emailed = await sendInvite(chat, token, null);
+    const emailed = await sendInvite(chat, token, note);
     await db.prepare("UPDATE candidate_chats SET candidate_mailed_at=? WHERE id=?").run(nowIso(), id);
     await db
       .prepare("INSERT INTO candidate_events(candidate_id,kind,detail,actor_id,created_at) VALUES(?,?,?,?,?)")
-      .run(c.id, "chat_opened", topic, user.id, nowIso());
-    await audit("candidate_chat_opened", { id, candidateId: c.id, topic });
+      .run(c.id, "chat_opened", inviteKey === "chat_approach" ? `Approached: ${topic}` : topic, user.id, nowIso());
+    await audit("candidate_chat_opened", { id, candidateId: c.id, topic, ...(inviteKey === "chat_approach" ? { approach: true } : {}) });
     return send(201, { id, link: linkFor(token), emailed });
   });
 

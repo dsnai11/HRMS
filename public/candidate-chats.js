@@ -65,26 +65,89 @@ function candidateChatsForWire(candidate) {
   document.querySelector("dialog #new-cc")?.addEventListener("click", () => newCandidateChatDialog(candidate));
 }
 
-function newCandidateChatDialog(c) {
+// Ready-made ways to start a chat. HR picks one, then can change any of it before sending.
+// {first} {company} {recruiter} {position} {opening} are filled in for the candidate.
+const CHAT_STARTERS = [
+  {
+    key: "approach",
+    label: "Approach for an opening (their profile matches)",
+    approach: true,
+    topic: "An opportunity at {company}: {position}",
+    message:
+      "Hello {first}, I am {recruiter} from the {company} HR team. We came across your profile and it matches {opening}. Would you be interested in hearing more about it?\n\nIf yes, please share your current and expected pay, your notice period and a good time for a short call.",
+    docs: [],
+  },
+  {
+    key: "documents",
+    label: "Ask for documents for their application",
+    topic: "Documents for your application",
+    message: "Hello {first}, please share the documents below so we can move your application for {position} forward.",
+    docs: ["Latest resume", "PAN card", "Aadhaar card"],
+  },
+  { key: "interview", label: "About their interview", topic: "About your interview", message: "Hello {first}, this is about your interview for {position} at {company}.", docs: [] },
+  { key: "offer", label: "About their offer", topic: "About your offer", message: "Hello {first}, this is about your offer for {position} at {company}.", docs: [] },
+  {
+    key: "joining",
+    label: "Joining documents",
+    topic: "Joining documents",
+    message: "Hello {first}, welcome to {company}! Please share the documents below before your joining date.",
+    docs: ["PAN card", "Aadhaar card", "Relieving letter", "Last 3 months' salary slips", "Education certificates (10th, 12th, degree)", "Passport-size photo", "Cancelled cheque or bank passbook"],
+  },
+  {
+    key: "bgv",
+    label: "Background verification",
+    topic: "Background verification",
+    message: "Hello {first}, as part of background verification for {position}, please share the documents below.",
+    docs: ["Address proof", "Experience letters", "Relieving letter"],
+  },
+  { key: "blank", label: "Blank: write my own", topic: "", message: "", docs: [] },
+];
+
+function newCandidateChatDialog(c, { starter } = {}) {
   if (!c.email) return notice("This candidate has no email address. Add one first: the chat link is sent by email.", true);
+  const vars = {
+    first: c.name.split(/\s+/)[0],
+    company: me.company?.name || config.company,
+    recruiter: me.name,
+    position: c.opening_title || "a role with us",
+    opening: c.opening_title ? `our opening for ${c.opening_title}` : "a role we are hiring for",
+  };
+  const fill = (t) => t.replace(/\{(\w+)\}/g, (m, k) => vars[k] ?? m);
+  const first = starter || (/approach/i.test(c.source || "") ? "approach" : "documents");
   dialog(
     `Chat with ${c.name}`,
-    `<div class="full cc-identity"><strong>${esc(c.name)}</strong> · ${esc(c.email)}${c.phone ? ` · ${esc(c.phone)}` : ""}<br><small>${esc(c.opening_title || "No opening")} · applied ${fmtDate((c.created_at || "").slice(0, 10))}</small></div>
-    <label class="full">What is it about?<input name="topic" list="cc-topics" maxlength="120" required value="${esc(TOPICS[0])}"><datalist id="cc-topics">${TOPICS.map((t) => `<option value="${esc(t)}">`).join("")}</datalist></label>
-    <label class="full">First message (optional)<textarea name="message" rows="3" maxlength="2000" placeholder="Hello ${esc(c.name.split(" ")[0])}, please share the documents below so we can move your application forward."></textarea></label>
+    `<div class="full cc-identity"><strong>${esc(c.name)}</strong> · ${esc(c.email)}${c.phone ? ` · ${esc(c.phone)}` : ""}<br><small>${esc(c.opening_title || "No opening")} · ${/approach/i.test(c.source || "") ? "approached by HR" : "added"} ${fmtDate((c.created_at || "").slice(0, 10))}</small></div>
+    <label class="full">Start from a template<select name="starter">${CHAT_STARTERS.map((t) => `<option value="${t.key}" ${t.key === first ? "selected" : ""}>${esc(t.label)}</option>`).join("")}</select></label>
+    <label class="full">What is it about?<input name="topic" list="cc-topics" maxlength="120" required><datalist id="cc-topics">${TOPICS.map((t) => `<option value="${esc(t)}">`).join("")}</datalist></label>
+    <label class="full">First message (you can change it)<textarea name="message" rows="5" maxlength="2000"></textarea></label>
     <fieldset class="full cc-docs"><legend>Ask for documents (optional)</legend>${COMMON_DOCS.map((d) => `<label class="check"><input type="checkbox" name="doc" value="${esc(d)}"> ${esc(d)}</label>`).join("")}<label class="full">Others, one per line<textarea name="other_docs" rows="2" maxlength="800"></textarea></label></fieldset>
-    <p class="muted full">The candidate gets an email with a private link to the chat, your name, the topic, their reference and the documents to keep ready.${c.phone ? " The first time on each phone or computer they confirm the last 4 digits of their mobile number." : " This candidate has no mobile number, so the link alone opens the chat: send it only to their own email."} The chat stays open until you close it.</p>`,
+    <p class="muted full" id="cc-mail-note"></p>`,
     async () => {
       const form = document.querySelector("dialog form");
       const docs = [...form.querySelectorAll("[name=doc]:checked")].map((x) => x.value).concat(String(form.other_docs.value).split("\n").map((s) => s.trim()).filter(Boolean));
-      const r = await api(`/admin/candidates/${c.id}/chats`, { topic: form.topic.value, message: form.message.value, documents: docs });
+      const approach = Boolean(CHAT_STARTERS.find((t) => t.key === form.starter.value)?.approach);
+      const r = await api(`/admin/candidates/${c.id}/chats`, { topic: form.topic.value, message: form.message.value, documents: docs, approach });
       setTimeout(() => {
         candidateChatDialog(r.id);
         notice(r.emailed ? `Chat opened. The link was emailed to ${c.email}.` : "Chat opened, but the email could not be sent. Use Copy link in the chat and send it to the candidate yourself.", !r.emailed);
       }, 0);
     },
   );
-  const submit = document.querySelector("dialog form [type=submit]");
+  const form = document.querySelector("dialog form");
+  const apply = () => {
+    const t = CHAT_STARTERS.find((x) => x.key === form.starter.value);
+    form.topic.value = fill(t.topic);
+    form.message.value = fill(t.message);
+    form.querySelectorAll("[name=doc]").forEach((b) => (b.checked = t.docs.includes(b.value)));
+    form.other_docs.value = t.docs.filter((d) => !COMMON_DOCS.includes(d)).join("\n");
+    const verify = c.phone ? " The first time on each phone or computer they confirm the last 4 digits of their mobile number." : " This candidate has no mobile number, so the link alone opens the chat: send it only to their own email.";
+    form.querySelector("#cc-mail-note").textContent = t.approach
+      ? `The candidate gets an introduction email about the role from you, with a private link to the chat (change its wording under Email templates → "Approach a candidate"). They have not applied, so no "application received" email is sent.${verify} The chat stays open until you close it.`
+      : `The candidate gets an email with a private link to the chat, your name, the topic, their reference and the documents to keep ready.${verify} The chat stays open until you close it.`;
+  };
+  form.starter.onchange = apply;
+  apply();
+  const submit = form.querySelector("[type=submit]");
   if (submit) submit.textContent = "Open chat and email the link";
 }
 
