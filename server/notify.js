@@ -44,7 +44,13 @@ export function createNotifier(app, env = process.env) {
   async function htmlFor(row) {
     if (env.MAIL_STYLE === "plain") return undefined;
     try {
-      const brand = await brandFor(row.company_id);
+      let brand = await brandFor(row.company_id);
+      // Only staff get the "Open the HR portal" button and link: candidates and other outsiders
+      // can't sign in there, and a portal button would sit where they expect their own link.
+      const staff = row.to_email
+        ? await db.prepare("SELECT 1 x FROM users WHERE lower(email)=lower(?) LIMIT 1").get(String(row.to_email))
+        : null;
+      if (!staff) brand = { ...brand, portalUrl: null };
       return renderEmail({ subject: row.subject, text: row.body, brand, attachments: (row.attachments ?? []).map((a) => a.filename), sentAt: new Date(clock()) });
     } catch (e) {
       console.error("Branded email failed, sending plain text:", e.message);
