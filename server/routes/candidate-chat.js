@@ -252,6 +252,42 @@ export function registerCandidateChat(router, app) {
       return null;
     }
   };
+  // A newly added candidate: a chat opened in the name of the HR person who added them, whose
+  // link goes inside the "application received" email (no separate invite email).
+  // Returns null when that person has no chat right or the candidate has no email.
+  app.openChatForNewCandidate = async (candidateId, user) => {
+    if (!can(user, USE)) return null;
+    const c = await db.prepare("SELECT * FROM candidates WHERE id=? AND company_id=?").get(candidateId, user.company_id);
+    if (!c?.email) return null;
+    const topic = "Your application";
+    const token = randomBytes(24).toString("base64url");
+    const key = encryptionKey();
+    const id = Number(
+      (
+        await db
+          .prepare(
+            "INSERT INTO candidate_chats(company_id,candidate_id,owner_id,topic,identity,token_hash,token_enc,created_by,created_at,last_message_at,invite_key,candidate_mailed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+          )
+          .run(c.company_id, c.id, user.id, topic, JSON.stringify(await identityOf(c)), tokenHash(token), key ? encryptJson({ token }, key) : null, user.id, nowIso(), nowIso(), "chat_invite", nowIso())
+      ).lastInsertRowid,
+    );
+    await db
+      .prepare("INSERT INTO candidate_events(candidate_id,kind,detail,actor_id,created_at) VALUES(?,?,?,?,?)")
+      .run(c.id, "chat_opened", `${topic} (link in the application email)`, user.id, nowIso());
+    const chat = await db.prepare("SELECT * FROM candidate_chats WHERE id=?").get(id);
+    const owner = await db.prepare("SELECT name FROM users WHERE id=?").get(user.id);
+    const text = [
+      `If you have a question, or we need a document from you, you can chat privately with ${owner.name} from our HR team here:`,
+      linkFor(token),
+      [
+        "The link is private to you: please do not forward it.",
+        ...(mustVerify(chat) ? ["The first time on each device you confirm the last 4 digits of your mobile number."] : []),
+        "You can type, record voice messages and send documents or photos.",
+      ].join(" "),
+    ].join("\n\n");
+    return { id, link: linkFor(token), text };
+  };
+
   async function newToken(chatId) {
     const token = randomBytes(24).toString("base64url");
     const key = encryptionKey();

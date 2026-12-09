@@ -478,13 +478,19 @@ export function registerRecruitment(router, app) {
           reading = true;
         }
       }
-      if (f.email && !approach)
+      // The "application received" email carries a private chat link, opened in the name of
+      // the HR person adding the candidate (when they have the chat right).
+      let chat = null;
+      if (f.email && !approach) {
+        chat = await app.openChatForNewCandidate?.(id, user).catch((e) => (console.error("Chat for new candidate:", e.message), null));
         await candidateMail(
           app,
           await db.prepare("SELECT * FROM candidates WHERE id=?").get(id),
           "acknowledgement",
+          { chat: chat?.text ?? "" },
         );
-      return send(201, { id, reading });
+      }
+      return send(201, { id, reading, ...(chat ? { chat_id: chat.id } : {}) });
     },
   );
   router.get(

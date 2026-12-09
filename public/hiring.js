@@ -392,7 +392,8 @@ async function candidateDialogNew(openingId) {
             ? Number(v)
             : v;
       const r = await api("/admin/candidates", body);
-      notice(r.reading ? "Candidate added. The resume is a photo or scan: it is being read and the match score will update in a minute." : "Candidate added.");
+      const chatNote = r.chat_id ? " Their email includes a private chat link: the chat is under Hiring → Candidate chats." : "";
+      notice((r.reading ? "Candidate added. The resume is a photo or scan: it is being read and the match score will update in a minute." : "Candidate added.") + chatNote);
       // Approaching someone: go straight on to the chat, with the approach message ready.
       if (approach && has("candidatechat.use") && body.email)
         setTimeout(async () => {
