@@ -147,7 +147,7 @@ async function hiringTabHtml(tab) {
     hiringCache.openings = openings;
     return `<div class="card"><div class="card-head"><div><h2>Candidates</h2></div><button id="new-cand">Add candidate</button></div>${
       rows.length
-        ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Opening</th><th>Stage</th><th>Source</th><th>ATS score</th><th>Updated</th><th></th></tr></thead><tbody>${rows.map((c) => `<tr><td>${esc(c.name)}<small>${esc(c.email || c.phone || "")}</small></td><td>${esc(c.opening_title || "—")}</td><td>${stagePill(c.stage)}</td><td>${esc(c.source || "—")}</td><td>${matchPill(c) || atsMissing(c)}</td><td>${fmtDate(c.updated_at.slice(0, 10))}</td><td><button class="secondary" data-cand="${c.id}">Open</button></td></tr>`).join("")}</tbody></table></div>`
+        ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Opening</th><th>Stage</th><th>Source</th><th>ATS score</th><th>Updated</th><th></th></tr></thead><tbody>${rows.map((c) => `<tr><td>${esc(c.name)}<small>${esc(c.email || c.phone || "")}</small></td><td>${esc(c.opening_title || "—")}</td><td>${stagePill(c.stage)}</td><td>${esc(c.source || "—")}</td><td>${matchPill(c) || atsMissing(c)}</td><td>${fmtDate(c.updated_at.slice(0, 10))}</td><td><button class="secondary" data-cand="${c.id}">Open</button> <button class="ghost" data-edit-cand="${c.id}">Edit</button></td></tr>`).join("")}</tbody></table></div>`
         : empty("No candidates", "Add candidates as they apply.")
     }</div>`;
   }
@@ -250,6 +250,9 @@ async function hiringWire(tab) {
   } else if (tab === "candidates") {
     on("#new-cand", () => candidateDialogNew(null));
     each("[data-cand]", (b) => candidateView(Number(b.dataset.cand)));
+    each("[data-edit-cand]", (b) =>
+      busy(b, async () => candidateEditDialog(await api(`/admin/candidates/${b.dataset.editCand}`), render)),
+    );
     each("[data-ats-fix]", (b) => openingDetailsDialog(Number(b.dataset.atsFix)));
   } else if (tab === "onboarding") {
     each("[data-pre-cand]", (b) => candidateView(Number(b.dataset.preCand)));
@@ -404,6 +407,29 @@ async function candidateDialogNew(openingId) {
   );
 }
 
+// Correct a candidate's details after they were added: a typing mistake in the email, a new
+// phone number, the right opening. Only what HR changes is saved; the history notes what changed.
+async function candidateEditDialog(c, after) {
+  const openings = (await api("/admin/openings")).filter(
+    (o) => o.status === "open" || o.id === c.opening_id,
+  );
+  const v = (x) => (x == null ? "" : x);
+  dialog(
+    `Edit ${c.name}`,
+    `${input("name", "Name", c.name, "required maxlength=100")}${input("email", "Email", v(c.email), 'type="email"')}${input("phone", "Phone", v(c.phone))}<label>Opening<select name="opening_id"><option value="">— None —</option>${openings.map((o) => `<option value="${o.id}" ${o.id === c.opening_id ? "selected" : ""}>${esc(o.title)}${o.status === "open" ? "" : " (closed)"}</option>`).join("")}</select></label>${input("source", "Source (referral, portal…)", v(c.source))}${input("expected_ctc", "Expected pay (₹ a year)", v(c.expected_ctc), 'type="number" min="0"')}${input("notice_days", "Notice period (days)", v(c.notice_days), 'type="number" min="0" max="365"')}${input("location", "City", v(c.location))}${input("resume_url", "Resume link", v(c.resume_url))}${input("qualification", "Qualification", v(c.qualification))}${input("experience_years", "Experience (years)", v(c.experience_years), 'type="number" min="0" step="0.5"')}<label class="full">Skills, separated by commas<input name="skills" value="${esc(JSON.parse(c.skills || "[]").join(", "))}" maxlength="600"></label><label class="full">Notes<input name="notes" value="${esc(v(c.notes))}" maxlength="2000"></label><p class="muted full">A changed email does not send anything on its own. To give the candidate their chat link at the new address, open the chat and choose Email the link again.</p>`,
+    async (b) => {
+      const body = {};
+      for (const [k, val] of Object.entries(b))
+        body[k] = ["opening_id", "expected_ctc", "notice_days", "experience_years"].includes(k)
+          ? val === "" ? null : Number(val)
+          : val;
+      const r = await api(`/admin/candidates/${c.id}`, body, "PATCH");
+      notice(r.changed?.length ? `Saved. Changed: ${r.changed.join(", ")}.` : "Nothing was changed.");
+      await after?.();
+    },
+  );
+}
+
 // Ex-employee check: who they matched, how they left, and the HR decision so far.
 const EXIT_KIND_SHORT = { resignation: "Resigned", termination: "Terminated", retirement: "Retired", end_of_contract: "Contract ended", other: "Left" };
 function exEmployeeHtml(x) {
@@ -456,7 +482,7 @@ async function candidateView(id) {
     !c.user_id && c.offers.some((o) => ["sent", "accepted"].includes(o.status))
       ? await api(`/admin/candidates/${id}/preboarding`)
       : null;
-  const html = `<p class="muted">${esc(c.email || "")} ${esc(c.phone || "")} · ${esc(c.opening_title || "No opening")} · ${stagePill(c.stage)}${c.user_id ? " · now an employee" : ""}</p>${exEmployeeHtml(ex)}${c.match_detail ? atsHtml(c.match_score, c.match_detail, c.opening_min_score) : matchPill(c)}<div id="ai-panel"></div>${c.team_view ? `<p><span class="pill ${c.team_view === "shortlist" ? "" : "neutral"}">Team view: ${esc({ shortlist: "Shortlist", hold: "Keep on hold", not_suitable: "Not suitable" }[c.team_view])}</span>${c.team_view_note ? ` <small>${esc(c.team_view_note)}</small>` : ""}</p>` : ""} ${c.qualification ? `<small>${esc(c.qualification)}</small>` : ""} ${c.experience_years != null ? `<small>${c.experience_years} yrs experience</small>` : ""}${JSON.parse(c.skills || "[]").length ? `<p><strong>Skills:</strong> ${JSON.parse(c.skills).map(esc).join(", ")}</p>` : ""}${files.map((f) => `<button class="ghost" data-cfile="${f.id}">View ${esc(f.name)}</button>`).join(" ")} <button class="ghost" id="edit-skills">Edit skills</button>${c.notes ? `<p>${esc(c.notes)}</p>` : ""}${c.resume_url ? `<p><a href="${esc(c.resume_url)}" target="_blank" rel="noopener noreferrer">Resume</a></p>` : ""}
+  const html = `<p class="muted">${esc(c.email || "")} ${esc(c.phone || "")} · ${esc(c.opening_title || "No opening")} · ${stagePill(c.stage)}${c.user_id ? " · now an employee" : ""}</p>${exEmployeeHtml(ex)}${c.match_detail ? atsHtml(c.match_score, c.match_detail, c.opening_min_score) : matchPill(c)}<div id="ai-panel"></div>${c.team_view ? `<p><span class="pill ${c.team_view === "shortlist" ? "" : "neutral"}">Team view: ${esc({ shortlist: "Shortlist", hold: "Keep on hold", not_suitable: "Not suitable" }[c.team_view])}</span>${c.team_view_note ? ` <small>${esc(c.team_view_note)}</small>` : ""}</p>` : ""} ${c.qualification ? `<small>${esc(c.qualification)}</small>` : ""} ${c.experience_years != null ? `<small>${c.experience_years} yrs experience</small>` : ""}${JSON.parse(c.skills || "[]").length ? `<p><strong>Skills:</strong> ${JSON.parse(c.skills).map(esc).join(", ")}</p>` : ""}${files.map((f) => `<button class="ghost" data-cfile="${f.id}">View ${esc(f.name)}</button>`).join(" ")} <button class="ghost" id="edit-cand">Edit details</button> <button class="ghost" id="edit-skills">Edit skills</button>${c.notes ? `<p>${esc(c.notes)}</p>` : ""}${c.resume_url ? `<p><a href="${esc(c.resume_url)}" target="_blank" rel="noopener noreferrer">Resume</a></p>` : ""}
     ${
       live
         ? `<div class="actions spaced">${["applied", "screening", "interview"]
@@ -557,6 +583,7 @@ async function candidateView(id) {
         (b.onclick = () =>
           openFile(`/api/admin/candidate-files/${b.dataset.cfile}`)),
     );
+  on("#edit-cand", () => candidateEditDialog(c, async () => { await reopen(); render(); }));
   on("#edit-skills", () =>
     dialog(
       "Skills and experience",
