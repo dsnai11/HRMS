@@ -217,7 +217,8 @@ test("a recruiter opens a chat, the candidate confirms who they are, and they ex
   assert.equal((await call(`/admin/candidate-chats/${chatId}`, undefined, people.rec2.token)).status, 404);
   assert.equal((await call("/admin/candidate-chats", undefined, people.rec2.token)).data.length, 0);
   // The administrator (sees all) can read and hand it over, but only to someone with the right.
-  assert.equal((await call("/admin/candidate-chats", undefined, owner)).data.length, 1);
+  // (Two: this one, and the "Your application" chat opened when the owner added the candidate.)
+  assert.equal((await call("/admin/candidate-chats", undefined, owner)).data.length, 2);
   assert.equal((await call(`/admin/candidate-chats/${chatId}`, { owner_id: people.hr.id }, owner, "PATCH")).status, 400);
   assert.equal((await call(`/admin/candidate-chats/${chatId}`, { owner_id: people.rec2.id }, owner, "PATCH")).status, 200);
   assert.equal((await call(`/admin/candidate-chats/${chatId}`, undefined, people.rec2.token)).status, 200);
@@ -255,7 +256,7 @@ test("a recruiter opens a chat, the candidate confirms who they are, and they ex
 
   // HR can open several chats for one candidate.
   assert.equal((await call(`/admin/candidates/${cand}/chats`, { topic: "Joining documents" }, rec)).status, 201);
-  assert.equal((await call(`/admin/candidate-chats?candidate_id=${cand}`, undefined, owner)).data.length, 2);
+  assert.equal((await call(`/admin/candidate-chats?candidate_id=${cand}`, undefined, owner)).data.length, 3);
 });
 
 test("candidate chat rights can be given in custom roles and are not part of the plain HR role", async (t) => {
@@ -451,4 +452,51 @@ test("the phone app opens a chat file through a short-lived link, only for the c
   // Once the message is deleted, no new link is given.
   assert.equal((await call(`/admin/candidate-chats/messages/${id}`, undefined, rec, "DELETE")).status, 200);
   assert.equal((await call("/download-links", { kind: "candidate_chat_file", id }, rec)).status, 404);
+});
+
+test("a candidate added by HR gets the chat link inside the 'application received' email", async (t) => {
+  useEnv(t, { APP_URL: "https://hr.example.test", DATA_ENCRYPTION_KEY: randomBytes(32).toString("base64") });
+  const { call, people, mails, db } = await world(t);
+  await db.prepare("UPDATE companies SET name='Alpha Ltd.'").run();
+
+  mails.length = 0;
+  const added = await call("/admin/candidates", { name: "Kiran Shah", email: "kiran@example.test", phone: "+91 98290 77777" }, people.rec.token);
+  assert.equal(added.status, 201, JSON.stringify(added.data));
+  assert.ok(added.data.chat_id, "a chat was opened");
+  assert.equal(mails.length, 1, "one email: the acknowledgement with the link, no separate invite");
+  const [, to, subject, body] = mails[0];
+  assert.equal(to, "kiran@example.test");
+  assert.match(subject, /received your application/);
+  assert.match(body, /chat privately with REC from our HR team/);
+  assert.match(body, /last 4 digits of your mobile/);
+  assert.doesNotMatch(body, /Ltd\.\./, "no double full stop after a company name ending in one");
+  assert.doesNotMatch(body, /\n\n\n/);
+  const token = linkIn(mails[0]);
+  assert.ok(token);
+
+  // The link opens that chat, and the recruiter sees it in their list.
+  const open = await call(`/candidate-chat/${token}`);
+  assert.equal(open.status, 200);
+  assert.equal(open.data.name, "Kiran");
+  const mine = (await call("/admin/candidate-chats?mine=1", undefined, people.rec.token)).data;
+  assert.ok(mine.some((c) => c.id === added.data.chat_id && c.topic === "Your application"));
+
+  // HR without the chat right: the plain acknowledgement, no chat.
+  mails.length = 0;
+  await db.prepare("UPDATE users SET role='hr' WHERE id=?").run(people.hr.id);
+  const plain = await call("/admin/candidates", { name: "No Chat", email: "nochat@example.test" }, people.hr.token);
+  assert.equal(plain.status, 201, JSON.stringify(plain.data));
+  assert.equal(plain.data.chat_id, undefined);
+  assert.equal(mails.length, 1);
+  assert.doesNotMatch(mails[0][3], /candidate-chat\.html/);
+
+  // A template HR edited before the link existed still gets it, before the sign-off.
+  await db
+    .prepare("INSERT INTO recruitment_templates(company_id,key,subject,body,enabled) VALUES((SELECT id FROM companies LIMIT 1),'acknowledgement','Thanks {{name}}','Dear {{name}},\n\nThanks for applying.\n\nRegards,\nHR',1)")
+    .run()
+    .catch?.(() => {});
+  mails.length = 0;
+  await call("/admin/candidates", { name: "Old Template", email: "old@example.test" }, people.rec.token);
+  const old = mails[0][3];
+  assert.match(old, /Thanks for applying\.\n\nIf you have a question[\s\S]*candidate-chat\.html#[\s\S]*\n\nRegards,\nHR$/);
 });

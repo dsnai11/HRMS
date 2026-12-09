@@ -8,7 +8,7 @@ const BOARD_STAGES = [
   "rejected",
 ];
 const TEMPLATE_VARS =
-  "{{name}}, {{position}}, {{company}}, {{details}}, {{link}}, {{track}}";
+  "{{name}}, {{position}}, {{company}}, {{details}}, {{link}}, {{track}}, {{chat}} (the private chat link, in the application email)";
 let boardOpening = "";
 
 const matchPill = (c) =>

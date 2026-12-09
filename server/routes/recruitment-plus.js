@@ -39,7 +39,7 @@ export const DEFAULT_TEMPLATES = {
   acknowledgement: {
     label: "Application received",
     subject: "We received your application for {{position}}",
-    body: "Dear {{name}},\n\nThank you for applying for {{position}} at {{company}}. We have received your application and our team will review it. We will contact you if your profile matches.\n\n{{track}}\n\n{{company}}",
+    body: "Dear {{name}},\n\nThank you for applying for {{position}} at {{company}}. We have received your application and our team will review it. We will contact you if your profile matches.\n\n{{track}}\n\n{{chat}}\n\n{{company}}",
   },
   interview_call: {
     label: "Interview invitation",
@@ -206,7 +206,21 @@ export async function setColumns(db, table, id, cols) {
 }
 
 const render = (text, vars) =>
-  text.replace(/\{\{(\w+)\}\}/g, (_, k) => (vars[k] ?? "").toString());
+  text
+    .replace(/\{\{(\w+)\}\}/g, (_, k) => (vars[k] ?? "").toString())
+    // "Laxmi India Finance Ltd." followed by the sentence's own full stop.
+    .replace(/(\w)\.\.(?!\.)/g, "$1.")
+    // Empty placeholders leave blank paragraphs behind.
+    .replace(/\n{3,}/g, "\n\n");
+
+// A chat link given to a template that HR edited before {{chat}} existed: put it before the
+// sign-off (the last paragraph).
+function withChat(body, chat) {
+  if (!chat || body.includes("{{chat}}")) return body;
+  const parts = body.trimEnd().split(/\n\s*\n/);
+  if (parts.length < 2) return `${body.trimEnd()}\n\n{{chat}}`;
+  return [...parts.slice(0, -1), "{{chat}}", parts.at(-1)].join("\n\n");
+}
 
 /** Sends a templated email to a candidate and records it on their timeline. */
 export async function candidateMail(
@@ -237,6 +251,7 @@ export async function candidateMail(
     track: "",
     details: "",
     link: "",
+    chat: "",
     ...vars,
   };
   const sent = candidate.email
@@ -244,7 +259,7 @@ export async function candidateMail(
         candidate.company_id,
         candidate.email,
         render(row?.subject ?? def.subject, all),
-        render(row?.body ?? def.body, all),
+        render(withChat(row?.body ?? def.body, all.chat), all),
         attachments,
         { outsider: true },
       )
