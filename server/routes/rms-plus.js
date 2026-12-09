@@ -174,6 +174,8 @@ export function registerRmsPlus(router, app) {
       c.email,
       "Choose a time for your interview",
       `Dear ${c.name},\n\nPlease choose a time for your interview that suits you:\n${link}\n\nThe link works once. If none of the times suit you, reply to this email.`,
+      undefined,
+      { outsider: true },
     );
     await db
       .prepare("INSERT INTO candidate_events(candidate_id,kind,detail,actor_id,created_at) VALUES(?,?,?,?,?)")

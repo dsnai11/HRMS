@@ -618,6 +618,8 @@ export function registerPreboarding(router, app) {
             c.email,
             `Your offer from ${company.name}`,
             `Dear ${c.name},\n\nCongratulations. Please use the secure link below to read your offer, accept it and share your joining details:\n\n${link}\n\nThe link is valid for ${LINK_DAYS} days and is meant only for you.\n\n${company.name}`,
+            undefined,
+            { outsider: true },
           )
         : false;
       await audit("preboarding_invited", { candidateId: c.id });
@@ -740,6 +742,8 @@ export function registerPreboarding(router, app) {
           c.email,
           "Please update your joining details",
           `Dear ${c.name},\n\nHR needs a correction in your joining details:\n\n${note}\n\nPlease open your joining link again to update and resubmit.`,
+          undefined,
+          { outsider: true },
         );
       }
       return send(200, { ok: true });

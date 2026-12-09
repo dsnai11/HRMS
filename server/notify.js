@@ -47,7 +47,7 @@ export function createNotifier(app, env = process.env) {
       let brand = await brandFor(row.company_id);
       // Only staff get the "Open the HR portal" button and link: candidates and other outsiders
       // can't sign in there, and a portal button would sit where they expect their own link.
-      const staff = row.to_email
+      const staff = row.to_email && !row.outsider
         ? await db.prepare("SELECT 1 x FROM users WHERE lower(email)=lower(?) LIMIT 1").get(String(row.to_email))
         : null;
       if (!staff) brand = { ...brand, portalUrl: null };
@@ -133,7 +133,9 @@ export function createNotifier(app, env = process.env) {
   }
 
   /** Plain email to anyone (e.g. a candidate with no login yet); resolves false if mail is not configured. */
-  async function mail(companyId, to, subject, body, attachments, { cc = [] } = {}) {
+  // outsider: the email goes to someone outside the staff (a candidate, a former employee), so it
+  // never shows the "Open the HR portal" button, even when their address also has a login.
+  async function mail(companyId, to, subject, body, attachments, { cc = [], outsider = false } = {}) {
     if (!mailConfigured() || !to) return false;
     const copies = [...new Set(cc.filter((c) => c && c !== to))].join(",") || null;
     const outbox = Number(
@@ -145,7 +147,7 @@ export function createNotifier(app, env = process.env) {
           .run(companyId, to, copies, subject, body, new Date(clock()).toISOString())
       ).lastInsertRowid,
     );
-    dispatch({ id: outbox, company_id: companyId, to_email: to, cc: copies, subject, body, attachments });
+    dispatch({ id: outbox, company_id: companyId, to_email: to, cc: copies, subject, body, attachments, outsider });
     return true;
   }
 

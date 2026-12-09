@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { openPglite } from "../server/pglite.js";
 import { createAdmin } from "../server/db.js";
 import { createApp } from "../server/index.js";
+import { candidateMail } from "../server/routes/recruitment-plus.js";
 
 // Candidates and other outsiders can't sign in to the HR portal: their emails must not show an
 // "Open the HR portal" button or link (the "application received" email used to show one).
@@ -51,4 +52,14 @@ test("only staff emails carry the 'Open the HR portal' button and link", async (
 
   // Staff (any letter case) still get it.
   assert.match(await sendTo("admin@example.test"), /Open the HR portal/);
+
+  // A candidate whose address is also a staff login (e.g. HR testing with their own email):
+  // candidate emails never show the portal.
+  mails.length = 0;
+  // (The history note after it needs a real candidate record; only the email matters here.)
+  await candidateMail(app, { id: 1, company_id: companyId, name: "Test", email: "admin@example.test", opening_id: null }, "acknowledgement").catch(() => {});
+  for (let i = 0; i < 100 && !mails.length; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(mails.length, 1);
+  assert.match(mails[0].subject, /received your application/);
+  assert.doesNotMatch(mails[0].html, /Open the HR portal/);
 });

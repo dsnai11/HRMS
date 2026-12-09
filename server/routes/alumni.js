@@ -137,6 +137,8 @@ export function registerAlumni(router, app) {
       to,
       `${row.company}: your documents`,
       `Dear ${row.employee_name},\n\nYou can download your documents from ${row.company} here:\n${link}\n\nThe link is private to you and works until ${expires.slice(0, 10)}.\n\n${row.company}, HR`,
+      undefined,
+      { outsider: true },
     );
   }
   app.alumniLink = async (exitId) => {
@@ -238,6 +240,7 @@ export function registerAlumni(router, app) {
             `${row.company}: your full and final settlement statement`,
             `Dear ${row.employee_name},\n\nPlease find attached your full and final settlement statement.${link ? `\n\nYou can also download your documents (pay slips, letters and others HR has shared) here:\n${link}` : ""}\n\nFor any question, reply to HR.\n\n${row.company}, HR`,
             [{ filename: "Full-and-final-settlement.pdf", content: pdf.toString("base64") }],
+            { outsider: true },
           )
         : false;
       if (!ok) continue;

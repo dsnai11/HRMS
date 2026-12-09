@@ -246,6 +246,7 @@ export async function candidateMail(
         render(row?.subject ?? def.subject, all),
         render(row?.body ?? def.body, all),
         attachments,
+        { outsider: true },
       )
     : false;
   await db
