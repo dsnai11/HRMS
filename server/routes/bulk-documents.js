@@ -1,6 +1,6 @@
 import { HttpError, integer, oneOf, optionalString, string } from "../http.js";
 import { decryptJson, encryptionKey } from "../crypto-store.js";
-import { checkFile } from "./documents.js";
+import { KINDS, checkFile } from "./documents.js";
 
 // Bulk upload of HR documents: HR picks many files at once, each is matched to one employee
 // by the employee code, PAN or ESI number in its file name, HR checks the list, then each file is saved
@@ -11,6 +11,47 @@ export const BULK_KINDS = {
   esi_card: "ESI card",
   offer_letter: "Offer / appointment letter",
 };
+// The standard file name for bulk uploads: EMPLOYEECODE_TYPE_anything.pdf, for example
+// LIFC0101_PAN.pdf or LIFC0101_TRANSFER_Jaipur-to-Ajmer.pdf. TYPE is one of these words.
+export const NAME_CODES = {
+  AADHAAR: "id_proof",
+  IDPROOF: "id_proof",
+  PASSPORT: "id_proof",
+  VOTERID: "id_proof",
+  ADDRESS: "address_proof",
+  PAN: "pan",
+  PHOTO: "photo",
+  BANK: "bank",
+  CHEQUE: "bank",
+  EDU: "education",
+  EDUCATION: "education",
+  EXP: "experience",
+  EXPERIENCE: "experience",
+  RELIEVING: "experience",
+  MEDICAL: "medical",
+  PF: "pf_document",
+  UAN: "pf_document",
+  FORM11: "pf_document",
+  TRANSFER: "transfer_letter",
+  ESI: "esi_card",
+  FORM16: "form16",
+  OFFER: "offer_letter",
+  APPOINTMENT: "offer_letter",
+  LETTER: "hr_document",
+  HRDOC: "hr_document",
+  OTHER: "other",
+};
+/** The document type a standard file name declares ("LIFC0101_PAN.pdf" → pan), or null. */
+export function kindFromName(fileName) {
+  const parts = String(fileName || "")
+    .replace(/\.[A-Za-z0-9]{2,4}$/, "")
+    .toUpperCase()
+    .split(/[_\s-]+/)
+    .map((t) => t.replace(/[^A-Z0-9]/g, ""))
+    .filter(Boolean);
+  for (const t of parts.slice(1)) if (NAME_CODES[t]) return NAME_CODES[t];
+  return null;
+}
 const norm = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 const PAN = /(?:^|[^A-Z])([A-Z]{5}[0-9]{4}[A-Z])(?:[^A-Z0-9]|$)/;
 // ESI (IP) numbers are 10 digits (17 on old cards), as ESIC names its certificate files.
@@ -96,7 +137,7 @@ export function registerBulkDocuments(router, app) {
       people,
       matches: b.files.map((f) => {
         const m = matchFileName(string(f, "File name", 200), people, pans, esis);
-        return { file: f, user: m.user && { id: m.user.id, name: m.user.name, employee_code: m.user.employee_code }, by: m.by };
+        return { file: f, user: m.user && { id: m.user.id, name: m.user.name, employee_code: m.user.employee_code }, by: m.by, kind: kindFromName(f) };
       }),
     });
   });
@@ -109,7 +150,8 @@ export function registerBulkDocuments(router, app) {
       .prepare("SELECT id,name FROM users WHERE id=? AND company_id=? AND active=1")
       .get(integer(Number(b.user_id)), companyId);
     if (!target) throw new HttpError(404, "Employee not found.");
-    const kind = oneOf(b.kind ?? "hr_document", "Document type", Object.keys(BULK_KINDS));
+    // Any type: HR-issued files, or employees' own papers filed in bulk from a standard file name.
+    const kind = oneOf(b.kind ?? "hr_document", "Document type", KINDS);
     const name = (optionalString(b.title, "Title", 120) || string(b.file_name ?? "Document", "File name", 200).replace(/\.[A-Za-z0-9]{2,4}$/, ""))
       .replace(/[\\/\r\n"]/g, "_")
       .slice(0, 120);
@@ -130,7 +172,8 @@ export function registerBulkDocuments(router, app) {
       ).lastInsertRowid,
     );
     await audit("document_bulk_uploaded", { id, employeeId: target.id, kind });
-    if (b.notify !== false)
+    // Employees are told about files HR gives them; papers filed for the record need no alert.
+    if (b.notify !== false && (Object.keys(BULK_KINDS).includes(kind) || kind === "transfer_letter"))
       await app.notify([target.id], {
         companyId,
         kind: "document",

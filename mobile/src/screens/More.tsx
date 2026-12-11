@@ -1925,6 +1925,7 @@ const HR_DOC_LABEL: Record<string, string> = {
   form16: "Form 16",
   esi_card: "ESI card",
   hr_document: "HR document",
+  transfer_letter: "Transfer letter",
 };
 // Files HR has given me: letters, certificates, Form 16, ESI card.
 function HrDocumentsCard({ api, files }: { api: Api; files: Files }) {

@@ -98,3 +98,40 @@ test("bulk HR documents: ESIC certificates named by ESI number go to the right e
     [["E0003", "esi"], ["E0004", "esi"], [null, null], ["E0003", "pan"]],
   );
 });
+
+test("employee file: standard file names fill in the type, folders, transfer orders and PF papers", async (t) => {
+  const { kindFromName } = await import("../server/routes/bulk-documents.js");
+  assert.equal(kindFromName("LIFC0101_PAN.pdf"), "pan");
+  assert.equal(kindFromName("lifc0101_aadhaar.jpg"), "id_proof");
+  assert.equal(kindFromName("LIFC0101_TRANSFER_Jaipur-to-Ajmer.pdf"), "transfer_letter");
+  assert.equal(kindFromName("LIFC0101 PF Form11.pdf"), "pf_document");
+  assert.equal(kindFromName("LIFC0101.pdf"), null);
+  assert.equal(kindFromName("PAN.pdf"), null, "the first word is the employee code, not a type");
+
+  const { db, call, admin, person } = await world(t);
+  const ravi = await person("Ravi", { employee_code: "LIFC0101" });
+  const m = await call("/admin/documents/match", { files: ["LIFC0101_PAN.pdf", "LIFC0101_TRANSFER_Ajmer.pdf", "LIFC0101_PF.pdf", "LIFC0101 increment.pdf"] }, admin);
+  assert.deepEqual(m.data.matches.map((x) => [x.user?.employee_code, x.kind]), [
+    ["LIFC0101", "pan"],
+    ["LIFC0101", "transfer_letter"],
+    ["LIFC0101", "pf_document"],
+    ["LIFC0101", null],
+  ]);
+  // Bulk takes every type now, and alerts the employee only about files HR gives them.
+  for (const [kind, file_name] of [["pan", "LIFC0101_PAN.pdf"], ["transfer_letter", "LIFC0101_TRANSFER_Ajmer.pdf"], ["pf_document", "LIFC0101_PF.pdf"]])
+    assert.equal((await call("/admin/documents/bulk", { user_id: ravi.id, kind, file_name, mime: "application/pdf", data: PDF }, admin)).status, 201);
+  const alerts = await db.prepare("SELECT title FROM notifications WHERE user_id=? AND kind='document'").all(ravi.id);
+  assert.deepEqual(alerts.map((a) => a.title), ["HR shared a document with you: LIFC0101_TRANSFER_Ajmer"]);
+  // HR's view of the file: each document in its folder, with who uploaded it.
+  const file = (await call(`/documents?user_id=${ravi.id}`, undefined, admin)).data;
+  assert.deepEqual(Object.fromEntries(file.map((d) => [d.kind, d.folder])), { pan: "kyc", transfer_letter: "transfer", pf_document: "pf" });
+  assert.ok(file.every((d) => d.uploaded_by_name === "Admin"));
+  // The transfer order is an HR document for the employee; they cannot upload one themselves.
+  assert.deepEqual((await call("/my-hr-documents", undefined, ravi.token)).data.map((d) => d.kind), ["transfer_letter"]);
+  assert.equal((await call("/documents", { kind: "transfer_letter", name: "x", mime: "application/pdf", data: PDF }, ravi.token)).status, 403);
+  assert.equal((await call("/documents", { kind: "pf_document", name: "Form 11", mime: "application/pdf", data: PDF }, ravi.token)).status, 201);
+  // HR deletes from the employee's file.
+  const pan = file.find((d) => d.kind === "pan");
+  assert.equal((await call(`/documents/${pan.id}`, undefined, admin, "DELETE")).status, 200);
+  assert.ok(!(await call(`/documents?user_id=${ravi.id}`, undefined, admin)).data.some((d) => d.id === pan.id));
+});

@@ -17,11 +17,27 @@ export const KINDS = [
   "photo",
   "esi_card",
   "hr_document",
+  "transfer_letter",
+  "pf_document",
   "other",
 ];
 // Files HR gives to the employee (as opposed to proofs the employee hands in). They show under
 // "HR documents" in the employee's app and portal.
-export const HR_ISSUED = ["offer_letter", "form16", "esi_card", "hr_document"];
+export const HR_ISSUED = ["offer_letter", "form16", "esi_card", "hr_document", "transfer_letter"];
+// Only HR adds these (an employee cannot upload their own transfer order or ESI card).
+export const HR_ONLY = ["esi_card", "hr_document", "transfer_letter"];
+// Folders on an employee's file, as HR sees it. Every type sits in exactly one folder.
+export const FOLDERS = {
+  kyc: { label: "KYC", kinds: ["id_proof", "address_proof", "pan", "photo", "bank"] },
+  personal: { label: "Personal Documents", kinds: ["education", "experience", "medical", "other"] },
+  pf: { label: "PF Document", kinds: ["pf_document"] },
+  transfer: { label: "Transfer", kinds: ["transfer_letter"] },
+  hr: { label: "HR letters & tax", kinds: ["offer_letter", "hr_document", "form16", "esi_card"] },
+};
+export const folderOf = (kind) => Object.keys(FOLDERS).find((f) => FOLDERS[f].kinds.includes(kind)) ?? "personal";
+// HR keeps more on an employee's file than the employee uploads themselves.
+const MAX_OWN = 30;
+const MAX_FILE = 100;
 export const TYPES = {
   "application/pdf": "pdf",
   "image/jpeg": "jpg",
@@ -58,7 +74,7 @@ export function registerDocuments(router, app) {
   const { db, clock } = app;
   const nowIso = () => new Date(clock()).toISOString();
   const LIST =
-    "SELECT d.id,d.user_id,d.kind,d.name,d.mime,d.size,d.verified_at,d.created_at,v.name verified_by_name FROM documents d LEFT JOIN users v ON v.id=d.verified_by";
+    "SELECT d.id,d.user_id,d.kind,d.name,d.mime,d.size,d.verified_at,d.created_at,v.name verified_by_name,up.name uploaded_by_name FROM documents d LEFT JOIN users v ON v.id=d.verified_by LEFT JOIN users up ON up.id=d.uploaded_by";
   const mayAccess = (user, ownerId) =>
     ownerId === user.id || can(user, "employees.write");
 
@@ -74,11 +90,13 @@ export function registerDocuments(router, app) {
     if (!owner) throw new HttpError(404, "Employee not found.");
     return send(
       200,
-      await db
-        .prepare(
-          `${LIST} WHERE d.user_id=? AND d.deleted_at IS NULL ORDER BY d.id DESC`,
-        )
-        .all(target),
+      (
+        await db
+          .prepare(
+            `${LIST} WHERE d.user_id=? AND d.deleted_at IS NULL ORDER BY d.id DESC`,
+          )
+          .all(target)
+      ).map((d) => ({ ...d, folder: folderOf(d.kind) })),
     );
   });
   router.post("/api/documents", async ({ user, body, send, audit }) => {
@@ -92,7 +110,7 @@ export function registerDocuments(router, app) {
     if (!owner) throw new HttpError(404, "Employee not found.");
     const kind = oneOf(b.kind ?? "other", "Type", KINDS);
     // Only HR adds the files HR gives out (ESI card, letters and so on).
-    if (["esi_card", "hr_document"].includes(kind) && !can(user, "employees.write"))
+    if (HR_ONLY.includes(kind) && !can(user, "employees.write"))
       throw new HttpError(403, "Only HR can add this type of document.");
     const { mime, data, bytes } = checkFile(b);
     if (
@@ -102,11 +120,11 @@ export function registerDocuments(router, app) {
             "SELECT COUNT(*) n FROM documents WHERE user_id=? AND deleted_at IS NULL",
           )
           .get(target)
-      ).n >= 30
+      ).n >= (can(user, "employees.write") ? MAX_FILE : MAX_OWN)
     )
       throw new HttpError(
         409,
-        "There are already 30 documents on file. Remove one first.",
+        `There are already ${can(user, "employees.write") ? MAX_FILE : MAX_OWN} documents on file. Remove one first.`,
       );
     const id = Number(
       (
