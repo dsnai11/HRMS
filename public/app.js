@@ -29,6 +29,8 @@ async function loadMe() {
     permissions: p.permissions,
     is_manager: p.is_manager,
     hiring_team: p.hiring_team,
+    // Has interviews to give feedback on (or has given some): sees Interview feedback.
+    interviewer: Boolean(p.interviewer),
     approvals_pending: p.approvals_pending,
     company: p.company,
     // Company policy asks for two-factor login before anything else.
@@ -339,6 +341,12 @@ function navGroups() {
       "Recruitment",
       "✚",
       [
+        // The recruiter's own area, apart from employee records (Onboarding & exits).
+        has("recruitment.manage") && ["recruitment", "Recruiter dashboard"],
+        has("recruitment.manage") && ["jobs", "Job openings"],
+        has("recruitment.manage") && ["rcandidates", "Candidates"],
+        staff && (me.interviewer || has("recruitment.manage")) && ["feedback", "Interview feedback"],
+        has("recruitment.manage") && typeof mayChat === "function" && mayChat() && ["rchats", "Chat inbox"],
         staff && ["refer", "Refer A Candidate"],
         (me.is_manager || me.hiring_team) &&
           !has("recruitment.manage") && ["requisitions", "Requisitions & applicants"],
@@ -399,7 +407,7 @@ function navGroups() {
         has("budget.read") && ["budgets", "Branch budgets"],
         (has("recruitment.manage") || has("exit.manage")) && [
           "hiring",
-          "Hiring & exits",
+          "Onboarding & exits",
         ],
         has("recruitment.manage") && ["rms", "RMS (resumes)"],
         has("devices.manage") && ["devices", "Devices"],
@@ -779,7 +787,8 @@ async function render() {
     if (page === "hrguide") return await hrGuidePage(id);
     if (page === "budgets") return await budgetsPage(id);
     if (page === "branding") return await brandingPage(id);
-    if (page === "hiring") return await hiringPage(id);
+    if (["hiring", ...Object.keys(RECRUIT_PAGES)].includes(page)) return await hiringPage(id);
+    if (page === "feedback") return await interviewFeedbackPage(id);
     if (page === "overview") {
       await hrDashboardPage(id);
     } else if (page === "employees") {
@@ -1708,9 +1717,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     [config] = await Promise.all([api("/config"), loadBranding()]);
     if (resetFromLink()) return;
     await loadMe();
-    page = landing();
+    // A page opened in its own window (a candidate chat popped out of the Chat inbox).
+    const link = new URLSearchParams(location.search);
+    page = DEEP_LINKS.has(link.get("open")) ? link.get("open") : landing();
     await render();
+    if (link.get("chat") && typeof candidateChatDialog === "function") candidateChatDialog(Number(link.get("chat")));
   } catch {
     login();
   }
 });
+const DEEP_LINKS = new Set(["rchats", "rcandidates", "feedback", "jobs", "recruitment"]);

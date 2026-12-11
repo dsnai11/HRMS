@@ -265,6 +265,7 @@ export function registerAuth(router, app) {
             .get(user.company_id, user.id, user.company_id, user.id, user.id),
         ),
         approvals_pending: approvals,
+        interviewer: Boolean(await db.prepare("SELECT 1 x FROM interviews WHERE interviewer_id=? LIMIT 1").get(user.id)),
         workplace,
         // Today's shift rule, for the phone's Home strip.
         shift: policy && {

@@ -22,14 +22,14 @@ async function candidateChatsHtml() {
   const q = new URLSearchParams({ ...(ccFilter.status ? { status: ccFilter.status } : {}), ...(ccFilter.mine ? { mine: "1" } : {}) });
   const rows = await api(`/admin/candidate-chats?${q}`);
   const all = has("candidatechat.oversee");
-  return `<div class="card"><div class="card-head"><div><h2>Candidate chats</h2><p class="muted">Private chats with candidates: they open them from the link emailed to them. Start one from a candidate (Candidates → open a candidate → Chat with candidate). ${all ? "You see every recruiter's chats." : "You see the chats you started or were handed."}</p></div></div>
+  return `<div class="card"><div class="card-head"><div><h2>Chat inbox</h2><p class="muted">Every chat with candidates in one place; <strong>New window</strong> opens a chat on its own beside your work. Private chats with candidates: they open them from the link emailed to them. Start one from a candidate (Candidates → open a candidate → Chat with candidate). ${all ? "You see every recruiter's chats." : "You see the chats you started or were handed."}</p></div></div>
     <form id="cc-filter" class="filters"><label>Show<select name="status">${[["open", "Open"], ["closed", "Closed"], ["", "All"]].map(([v, l]) => `<option value="${v}" ${ccFilter.status === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>${all ? `<label>Whose<select name="mine"><option value="">Everyone's</option><option value="1" ${ccFilter.mine ? "selected" : ""}>Mine</option></select></label>` : ""}</form>
     ${
       rows.length
-        ? `<div class="table-wrap"><table><thead><tr><th>Candidate</th><th>About</th><th>Last message</th>${all ? "<th>Recruiter</th>" : ""}<th>Status</th></tr></thead><tbody>${rows
+        ? `<div class="table-wrap"><table><thead><tr><th>Candidate</th><th>About</th><th>Last message</th>${all ? "<th>Recruiter</th>" : ""}<th>Status</th><th></th></tr></thead><tbody>${rows
             .map(
               (r) =>
-                `<tr class="clickable" data-cc="${r.id}"><td><strong>${esc(r.candidate.name)}</strong>${r.unread ? ` <span class="pill">${r.unread} new</span>` : ""}<small>${esc(r.candidate.ref)}${r.candidate.position ? ` · ${esc(r.candidate.position)}` : ""}</small></td><td>${esc(r.topic)}</td><td>${r.last_body ? `${r.last_sender === "candidate" ? "↩︎ " : ""}${esc(r.last_body)}` : '<span class="muted">—</span>'}<small>${r.last_message_at ? ChatKit.time(r.last_message_at) : ""}</small></td>${all ? `<td>${esc(r.owner_name)}</td>` : ""}<td>${r.status === "open" ? `<span class="pill">Open</span>${r.candidate_seen_at ? "" : '<small>Not opened yet</small>'}` : '<span class="pill neutral">Closed</span>'}</td></tr>`,
+                `<tr class="clickable" data-cc="${r.id}"><td><strong>${esc(r.candidate.name)}</strong>${r.unread ? ` <span class="pill">${r.unread} new</span>` : ""}<small>${esc(r.candidate.ref)}${r.candidate.position ? ` · ${esc(r.candidate.position)}` : ""}</small></td><td>${esc(r.topic)}</td><td>${r.last_body ? `${r.last_sender === "candidate" ? "↩︎ " : ""}${esc(r.last_body)}` : '<span class="muted">—</span>'}<small>${r.last_message_at ? ChatKit.time(r.last_message_at) : ""}</small></td>${all ? `<td>${esc(r.owner_name)}</td>` : ""}<td>${r.status === "open" ? `<span class="pill">Open</span>${r.candidate_seen_at ? "" : '<small>Not opened yet</small>'}` : '<span class="pill neutral">Closed</span>'}</td><td><button type="button" class="ghost" data-cc-window="${r.id}" aria-label="Open the chat with ${esc(r.candidate.name)} in a new window">New window</button></td></tr>`,
             )
             .join("")}</tbody></table></div>`
         : empty("No chats here", "Open a candidate and choose Chat with candidate.")
@@ -43,6 +43,13 @@ function candidateChatsWire() {
       render();
     };
   document.querySelectorAll("[data-cc]").forEach((tr) => (tr.onclick = () => candidateChatDialog(Number(tr.dataset.cc))));
+  document.querySelectorAll("[data-cc-window]").forEach(
+    (b) =>
+      (b.onclick = (e) => {
+        e.stopPropagation();
+        window.open(`/?open=rchats&chat=${Number(b.dataset.ccWindow)}`, `candidate-chat-${b.dataset.ccWindow}`, "width=560,height=780");
+      }),
+  );
 }
 
 // The candidate's chats inside the candidate window.

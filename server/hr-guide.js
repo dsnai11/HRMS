@@ -80,7 +80,7 @@ export const GUIDE = [
       "Open Administration → Employees and click the person.",
       "Edit job, personal or emergency-contact details and save.",
       "Use Reset password to give them a new temporary password.",
-      "Use Deactivate only for someone who has left without an exit record. Normally close people through Hiring & exits → Exits.",
+      "Use Deactivate only for someone who has left without an exit record. Normally close people through Onboarding & exits → Exits.",
       "If the person manages a team, a Team box shows who reports to them. To hand the team over, type the new manager's employee code in “If switched off, hand the team to”, or click “Move team now…” to move it straight away (see “Move a leaving manager's team”).",
     ],
     tips: [
@@ -96,7 +96,7 @@ export const GUIDE = [
     who: "HR (changes.manage)",
     keywords: "promotion promote transfer increment hike raise designation change letter confirmation",
     steps: [
-      "Open Administration → Hiring & exits → Career changes.",
+      "Open Administration → Onboarding & exits → Career changes.",
       "Choose the person, the kind of change and the effective date, and fill in the new designation, branch or salary.",
       "Apply it on or after the effective date. The profile updates, an increment creates the salary revision, and the employee is told.",
       "The letter is mailed to the employee as a PDF automatically when the change is applied, and kept in their HR documents (Profile → HR documents in the app). You can still print it from the change.",
@@ -379,9 +379,9 @@ export const GUIDE = [
     who: "HR (recruitment.manage)",
     keywords: "job opening vacancy candidate recruit interview hire resume cv careers requisition",
     steps: [
-      "Managers raise a requisition; HR approves it. Or open Administration → Hiring & exits → Openings and add the job directly.",
+      "Managers raise a requisition; HR approves it. Or open Recruitment → Job openings and add the job directly.",
       "Candidates arrive from the careers page, referrals, agencies, email or RMS, or HR adds them.",
-      "Move each candidate through screening and interview. Schedule interviews; interviewers give feedback under Approvals.",
+      "Move each candidate through screening and interview. Schedule interviews; interviewers give feedback under Recruitment → Interview feedback, and it reaches the recruiter at once.",
       "Use the Pipeline board for a quick view and Recruitment insights for numbers.",
     ],
     tips: ["Run a credit (CIBIL) check only with the candidate's consent; every check is logged."],
@@ -429,7 +429,7 @@ export const GUIDE = [
     keywords: "job board linkedin naukri indeed google jobs feed xml post share sourcing",
     steps: [
       "Published jobs appear on the careers page with Google's job data, so Google can list them in job searches. Nothing to do.",
-      "Hiring → Openings → Job boards shows the job feed address. Give it once to Indeed, Jooble, Adzuna or Careerjet; they pick up every published job.",
+      "Recruitment → Job openings → Job boards shows the job feed address. Give it once to Indeed, Jooble, Adzuna or Careerjet; they pick up every published job.",
       "Each job on the careers page has Share on LinkedIn and Share on WhatsApp buttons.",
       "For direct posting to LinkedIn or Naukri, the company needs their recruiter/partner API account. Add the posting address and key under Job boards → Add a job board, then use Post to job boards on a job, or tick Post automatically.",
     ],
@@ -459,7 +459,7 @@ export const GUIDE = [
       "Open the candidate with an accepted offer and click Hire. Name an onboarding buddy if you like.",
       "The employee is created with a login, and everything from the joining link moves onto their record.",
       "A joining checklist is created with tasks for HR, IT, Admin, Finance, the manager and the joiner. IT, Finance and Admin teams are alerted.",
-      "Hiring & exits → Onboarding: follow “Joining soon” and each joiner's checklist progress. Tick off HR tasks.",
+      "Onboarding & exits → Onboarding: follow “Joining soon” and each joiner's checklist progress. Tick off HR tasks.",
       "On the same Onboarding tab, choose who belongs to the IT, Finance and Admin task teams.",
       "Approve the joiner's phone under Devices on day one.",
     ],
@@ -472,7 +472,7 @@ export const GUIDE = [
     who: "HR",
     keywords: "probation confirm confirmation extend review end",
     steps: [
-      "Hiring & exits → Onboarding shows probation reviews due within 45 days or overdue.",
+      "Onboarding & exits → Onboarding shows probation reviews due within 45 days or overdue.",
       "Talk to the manager, then click Confirm or Extend.",
     ],
     tips: ["The manager and HR get a reminder 15 days before probation ends."],
@@ -484,7 +484,7 @@ export const GUIDE = [
     who: "HR (assets.manage)",
     keywords: "asset assets laptop phone sim id card issue return",
     steps: [
-      "Hiring & exits → Assets: register each asset with a unique tag.",
+      "Onboarding & exits → Assets: register each asset with a unique tag.",
       "Issue it to a person; receive it back when returned.",
     ],
     tips: ["Assets still held block an exit from completing."],
@@ -498,7 +498,7 @@ export const GUIDE = [
     who: "HR (exit.manage) and payroll",
     keywords: "resignation resign exit leaving notice last working day clearance full final settlement fnf relieving experience letter",
     steps: [
-      "The resignation arrives under Hiring & exits → Exits (and the manager sees it on Supervisor). HR can also start an exit for termination, retirement or end of contract.",
+      "The resignation arrives under Onboarding & exits → Exits (and the manager sees it on Supervisor). HR can also start an exit for termination, retirement or end of contract.",
       "Accept it and set the last working day. A clearance checklist is created for the manager, IT, Finance, HR and each asset held.",
       "Each owner completes their clearance items.",
       "Calculate the full and final settlement: notice recovery (can be waived), leave encashment, gratuity and loan recovery. Post it into the final month's payroll.",
@@ -823,7 +823,7 @@ export const GUIDE = [
     who: "HR (exit.manage)",
     keywords: "ex employee alumni old employee documents download link relieving payslip form 16 fnf full final settlement mail 45 days",
     steps: [
-      "Hiring & exits → Exits → Settings: set the days after the last working day when the settlement statement is mailed (45 to start), how long the documents link works, and the documents ex-employees get by default.",
+      "Onboarding & exits → Exits → Settings: set the days after the last working day when the settlement statement is mailed (45 to start), how long the documents link works, and the documents ex-employees get by default.",
       "In each exit, under Ex-employee access, tick what this person may download: pay slips, Form 16, relieving letter, experience certificate, settlement statement, other HR documents, or documents they gave HR. Click Save documents.",
       "After the exit is complete, click “Send the link”. The person gets a private link at their personal email that shows only the ticked documents and nothing else in the HRMS.",
       "On the set day the settlement statement PDF is mailed to them automatically, with the documents link. HR gets an alert when it goes.",
@@ -837,7 +837,7 @@ export const GUIDE = [
     who: "HR (changes.manage)",
     keywords: "transfer acknowledge acknowledgement popup push notification skip remind later accept",
     steps: [
-      "When you record a transfer under Hiring & exits → Career changes, the employee gets a phone notification.",
+      "When you record a transfer under Onboarding & exits → Career changes, the employee gets a phone notification.",
       "A popup in the app and the portal shows the transfer (date, branch, department, manager) and asks them to acknowledge.",
       "They can choose “Remind me later” twice. The third time it must be acknowledged before they carry on.",
       "The Career changes list shows “Acknowledged” with the date, or “Not yet acknowledged”, and how many times they skipped.",

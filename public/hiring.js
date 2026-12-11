@@ -25,20 +25,30 @@ async function withClosingDate(send) {
 }
 // Hiring and exits: openings, candidates, onboarding, assets, exits; employee-side views.
 let hiringTab = "openings";
-const HIRING_TABS = {
-  openings: "Openings",
+// Recruiter's area (Recruitment menu) and HR's employee side (Administration → Onboarding & exits)
+// are kept apart: recruiters see jobs and candidates, not employee records.
+const RECRUIT_TABS = {
+  dashboard: "Dashboard",
+  openings: "Job openings",
   candidates: "Candidates",
-  chats: "Candidate chats",
   board: "Pipeline board",
+  chats: "Chat inbox",
   insights: "Recruitment insights",
   templates: "Email templates",
   questions: "Question bank",
   credit: "Credit checks",
+};
+const PEOPLE_TABS = {
   onboarding: "Onboarding",
   assets: "Assets",
   exits: "Exits",
   changes: "Career changes",
 };
+const HIRING_TABS = { ...RECRUIT_TABS, ...PEOPLE_TABS };
+// Menu pages that open the recruiter's area on a given tab.
+const RECRUIT_PAGES = { recruitment: "dashboard", jobs: "openings", rcandidates: "candidates", rchats: "chats" };
+const OPENING_STATUS = { open: "Open", on_hold: "On hold", closed: "Closed", filled: "Positions filled" };
+let hiringPageShown = null;
 const STAGE = {
   applied: "Applied",
   screening: "Screening",
@@ -100,14 +110,19 @@ const stagePill = (s) =>
   `<span class="pill ${["rejected", "withdrawn"].includes(s) ? "neutral" : ""}">${STAGE[s] ?? s}</span>`;
 
 async function hiringPage(id) {
+  const recruit = page !== "hiring";
+  const tabs = recruit ? RECRUIT_TABS : PEOPLE_TABS;
+  // Coming from the menu: open the tab the menu item names (or the area's first tab).
+  if (page !== hiringPageShown || !tabs[hiringTab])
+    hiringTab = recruit ? RECRUIT_PAGES[page] ?? "dashboard" : has("recruitment.manage") ? "onboarding" : "exits";
+  hiringPageShown = page;
   const html = await hiringTabHtml(hiringTab);
   if (id !== renderId) return;
   document.querySelector("#content").innerHTML =
-    heading(
-      "Hiring & exits",
-      "Openings, candidates, joining checklists, company assets and exits.",
-    ) +
-    `<div class="tabbar">${Object.entries(HIRING_TABS)
+    (recruit
+      ? heading("Recruitment", "Job openings, candidates, interviews and chats with candidates.")
+      : heading("Onboarding & exits", "New joiners, joining checklists, company assets, exits and career changes.")) +
+    `<div class="tabbar">${Object.entries(tabs)
       .filter(
         ([k]) =>
           (k !== "assets" || has("assets.manage")) &&
@@ -127,7 +142,29 @@ async function hiringPage(id) {
   await hiringWire(hiringTab);
 }
 
+let dashFilter = {};
 async function hiringTabHtml(tab) {
+  if (tab === "dashboard") {
+    const q = new URLSearchParams(Object.entries(dashFilter).filter(([, v]) => v));
+    const [d, openings] = await Promise.all([api(`/admin/recruitment/dashboard?${q}`), api("/admin/openings")]);
+    // Departments that have job openings (recruiters need no organisation rights for this).
+    const departments = [...new Map(openings.filter((o) => o.department_id).map((o) => [o.department_id, { id: o.department_id, name: o.department_name }])).values()];
+    const t = d.totals;
+    const opt = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}" ${String(cur ?? "") === String(v) ? "selected" : ""}>${esc(l)}</option>`).join("");
+    const tile = (label, n, note) => `<div class="stat"><div class="stat-label">${label}</div><div class="stat-value">${n}</div>${note ? `<small class="muted">${note}</small>` : ""}</div>`;
+    return `<form id="dash-filter" class="card filters"><label>Position<select name="opening_id"><option value="">All positions</option>${opt(openings.map((o) => [o.id, o.title]), dashFilter.opening_id)}</select></label><label>Department<select name="department_id"><option value="">All departments</option>${opt(departments.map((x) => [x.id, x.name]), dashFilter.department_id)}</select></label><label>Job status<select name="status"><option value="">Any status</option>${opt(Object.entries(OPENING_STATUS), dashFilter.status)}</select></label><label>Applied from<input type="date" name="from" value="${esc(dashFilter.from || "")}"></label><label>Applied to<input type="date" name="to" value="${esc(dashFilter.to || "")}"></label><div class="actions"><button type="button" class="ghost" id="dash-clear">Clear filters</button></div></form>
+    <div class="stats">${tile("Total applications", t.applications)}${tile("Under review", t.under_review, "Applied or screening")}${tile("Shortlisted", t.shortlisted, "In interviews")}${tile("Rejected", t.rejected, "Including withdrawn")}${tile("Selected", t.selected, "Offered or hired")}${tile("Total openings", t.openings, `${t.positions} ${t.positions === 1 ? "position" : "positions"}`)}</div>
+    <div class="card"><h2>By job opening</h2>${
+      d.openings.length
+        ? `<div class="table-wrap"><table><thead><tr><th>Position</th><th>Department</th><th>Status</th><th>Positions</th><th>Applications</th><th>Under review</th><th>Shortlisted</th><th>Rejected</th><th>Selected</th></tr></thead><tbody>${d.openings
+            .map(
+              (o) =>
+                `<tr><td>${esc(o.title)}<small>${esc(o.branch_name || "")}</small></td><td>${esc(o.department_name || "—")}</td><td><span class="pill ${o.status === "open" ? "" : "neutral"}">${OPENING_STATUS[o.status] ?? esc(o.status)}</span></td><td>${o.positions}</td><td>${o.applications}</td><td>${o.under_review}</td><td>${o.shortlisted}</td><td>${o.rejected}</td><td>${o.selected}${o.hired ? `<small>${o.hired} hired</small>` : ""}</td></tr>`,
+            )
+            .join("")}</tbody></table></div>`
+        : empty("No job openings match", "Change the filters, or create an opening under Job openings.")
+    }</div>`;
+  }
   if (tab === "openings") {
     const [rows, summary] = await Promise.all([
       api("/admin/openings"),
@@ -135,7 +172,7 @@ async function hiringTabHtml(tab) {
     ]);
     return `${requisitionsCard(rows)}${careersCard()}<div class="stats"><div class="stat"><div class="stat-label">Open positions</div><div class="stat-value">${summary.open_positions}</div></div>${["applied", "screening", "interview", "offer", "hired"].map((s) => `<div class="stat"><div class="stat-label">${STAGE[s]}</div><div class="stat-value">${summary.stages[s] ?? 0}</div></div>`).join("")}</div><div class="card"><div class="card-head"><div><h2>Job openings</h2></div><div class="actions"><button class="secondary" id="job-boards">Job boards</button> <button class="secondary" id="video-meet">Video interviews</button><button id="new-opening">New opening</button></div></div>${
       rows.length
-        ? `<div class="table-wrap"><table><thead><tr><th>Title</th><th>Department</th><th>Positions</th><th>In process</th><th>Filled</th><th>Status</th><th></th></tr></thead><tbody>${rows.map((o) => `<tr><td>${esc(o.title)}<small>${esc(o.branch_name || "")}${o.hiring_manager_name ? ` · ${esc(o.hiring_manager_name)}` : ""}${o.recruiter_name ? ` · Recruiter: ${esc(o.recruiter_name)}` : ""}</small></td><td>${esc(o.department_name || "—")}</td><td>${o.positions}</td><td>${o.in_process}</td><td>${o.filled}</td><td><span class="pill ${o.status === "open" ? "" : "neutral"}">${esc(o.status.replace("_", " "))}</span>${o.published ? ' <span class="pill">Public</span>' : ""}${o.approval_status === "pending_approval" ? ' <span class="pill neutral">Needs approval</span>' : ""}</td><td><button class="secondary" data-opening="${o.id}" data-status="${o.status}">${o.status === "open" ? "Close" : "Reopen"}</button> <button class="ghost" data-add-cand="${o.id}">Add candidate</button> <button class="ghost" data-opening-details="${o.id}">Details</button> <button class="ghost" data-posting="${o.id}">Posting text</button> <button class="ghost" data-apply-link="${o.id}" data-title="${esc(o.title)}" data-published="${o.published ? 1 : 0}" data-approved="${o.approval_status === "approved" ? 1 : 0}" data-status="${o.status}" data-closing="${esc(o.closing_date || "")}">Apply link</button> <button class="ghost" data-automation="${o.id}">Automation${o.auto_pipeline ? " ✓" : ""}</button> <button class="ghost danger" data-delete-opening="${o.id}" data-title="${esc(o.title)}">Delete</button>${o.published && o.status === "open" ? ` <button class="ghost" data-boards="${o.id}">Post to job boards</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+        ? `<div class="table-wrap"><table><thead><tr><th>Title</th><th>Department</th><th>Positions</th><th>In process</th><th>Filled</th><th>Status</th><th></th></tr></thead><tbody>${rows.map((o) => `<tr><td>${esc(o.title)}<small>${esc(o.branch_name || "")}${o.hiring_manager_name ? ` · ${esc(o.hiring_manager_name)}` : ""}${o.recruiter_name ? ` · Recruiter: ${esc(o.recruiter_name)}` : ""}</small></td><td>${esc(o.department_name || "—")}</td><td>${o.positions}</td><td>${o.in_process}</td><td>${o.filled}</td><td><select data-opening-status="${o.id}" aria-label="Status of ${esc(o.title)}">${Object.entries(OPENING_STATUS).map(([v, l]) => `<option value="${v}" ${o.status === v ? "selected" : ""}>${l}</option>`).join("")}</select>${o.published ? ' <span class="pill">Public</span>' : ""}${o.approval_status === "pending_approval" ? ' <span class="pill neutral">Needs approval</span>' : ""}</td><td><button class="ghost" data-add-cand="${o.id}">Add candidate</button> <button class="ghost" data-opening-details="${o.id}">Details</button> <button class="ghost" data-posting="${o.id}">Posting text</button> <button class="ghost" data-apply-link="${o.id}" data-title="${esc(o.title)}" data-published="${o.published ? 1 : 0}" data-approved="${o.approval_status === "approved" ? 1 : 0}" data-status="${o.status}" data-closing="${esc(o.closing_date || "")}">Apply link</button> <button class="ghost" data-automation="${o.id}">Automation${o.auto_pipeline ? " ✓" : ""}</button> <button class="ghost danger" data-delete-opening="${o.id}" data-title="${esc(o.title)}">Delete</button>${o.published && o.status === "open" ? ` <button class="ghost" data-boards="${o.id}">Post to job boards</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
         : empty("No openings", "Create an opening, then add candidates to it.")
     }</div>`;
   }
@@ -147,7 +184,7 @@ async function hiringTabHtml(tab) {
     hiringCache.openings = openings;
     return `<div class="card"><div class="card-head"><div><h2>Candidates</h2></div><button id="new-cand">Add candidate</button></div>${
       rows.length
-        ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Opening</th><th>Stage</th><th>Source</th><th>ATS score</th><th>Updated</th><th></th></tr></thead><tbody>${rows.map((c) => `<tr><td>${esc(c.name)}<small>${esc(c.email || c.phone || "")}</small></td><td>${esc(c.opening_title || "—")}</td><td>${stagePill(c.stage)}</td><td>${esc(c.source || "—")}</td><td>${matchPill(c) || atsMissing(c)}</td><td>${fmtDate(c.updated_at.slice(0, 10))}</td><td><button class="secondary" data-cand="${c.id}">Open</button> <button class="ghost" data-edit-cand="${c.id}">Edit</button></td></tr>`).join("")}</tbody></table></div>`
+        ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Applied for</th><th>Department</th><th>Stage</th><th>Source</th><th>ATS score</th><th>Updated</th><th></th></tr></thead><tbody>${rows.map((c) => `<tr><td>${esc(c.name)}</td><td>${c.phone ? `<a href="tel:${esc(c.phone)}">${esc(c.phone)}</a>` : "—"}</td><td>${c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : "—"}</td><td>${esc(c.opening_title || "—")}</td><td>${esc(c.department_name || "—")}</td><td>${stagePill(c.stage)}</td><td>${esc(c.source || "—")}</td><td>${matchPill(c) || atsMissing(c)}</td><td>${fmtDate(c.updated_at.slice(0, 10))}</td><td><button class="secondary" data-cand="${c.id}">Open</button> <button class="ghost" data-edit-cand="${c.id}">Edit</button></td></tr>`).join("")}</tbody></table></div>`
         : empty("No candidates", "Add candidates as they apply.")
     }</div>`;
   }
@@ -206,6 +243,16 @@ async function hiringWire(tab) {
     document.querySelectorAll(s).forEach((b) => (b.onclick = () => fn(b)));
   if (["board", "insights", "templates", "questions", "credit"].includes(tab)) {
     await recruitWire(tab);
+  } else if (tab === "dashboard") {
+    const f = document.querySelector("#dash-filter");
+    f.onchange = () => {
+      dashFilter = Object.fromEntries([...new FormData(f)].filter(([, v]) => v));
+      render();
+    };
+    on("#dash-clear", () => {
+      dashFilter = {};
+      render();
+    });
   } else if (tab === "chats") {
     candidateChatsWire();
   } else if (tab === "openings") {
@@ -226,19 +273,20 @@ async function hiringWire(tab) {
         render();
       }),
     );
-    each("[data-opening]", (b) =>
-      busy(b, async () => {
-        await withClosingDate((dated) =>
-          withPostsReason((extra) =>
-            api(
-              `/admin/openings/${b.dataset.opening}`,
-              { status: b.dataset.status === "open" ? "closed" : "open", ...dated, ...extra },
-              "PATCH",
-            ),
-          ),
-        );
-        render();
-      }),
+    // Each job's status is set on its own: Open, On hold, Closed or Positions filled.
+    document.querySelectorAll("[data-opening-status]").forEach(
+      (s) =>
+        (s.onchange = async () => {
+          try {
+            await withClosingDate((dated) =>
+              withPostsReason((extra) => api(`/admin/openings/${s.dataset.openingStatus}`, { status: s.value, ...dated, ...extra }, "PATCH")),
+            );
+            notice(`Status: ${OPENING_STATUS[s.value]}.`);
+          } catch (e) {
+            notice(e.message, true);
+          }
+          render();
+        }),
     );
     each("[data-add-cand]", (b) =>
       candidateDialogNew(Number(b.dataset.addCand)),
@@ -1376,23 +1424,14 @@ function wireResignation(m, colleaguesFor) {
 }
 
 // ---- approvals: interviews and onboarding tasks assigned to me -----------------------------------
+// Joining tasks for the people responsible (shown on the Supervisor page). Interview feedback has
+// its own page under Recruitment.
 async function hiringApprovals(id) {
-  const [iv, tasks] = await Promise.all([
-    api("/interviews/mine"),
-    api("/onboarding/assigned"),
-  ]);
-  if (id !== renderId) return;
-  const upcoming = iv.filter((i) => i.status === "scheduled");
-  if (!upcoming.length && !tasks.length) return;
+  const tasks = await api("/onboarding/assigned");
+  if (id !== renderId || !tasks.length) return;
   const card = document.createElement("div");
   card.className = "card";
-  card.innerHTML =
-    (upcoming.length
-      ? `<h2>Interviews to give feedback on</h2><div class="table-wrap"><table><thead><tr><th>Candidate</th><th>Round</th><th>When</th><th></th></tr></thead><tbody>${upcoming.map((i) => `<tr><td>${esc(i.candidate_name)}<small>${esc(i.opening_title || "")}</small></td><td>${esc(i.round_name)}</td><td>${new Date(i.scheduled_at).toLocaleString("en-IN")}</td><td>${i.resume_url ? `<a href="${esc(i.resume_url)}" target="_blank" rel="noopener noreferrer">Resume</a> ` : ""}<button class="secondary" data-feedback="${i.id}">Give feedback</button></td></tr>`).join("")}</tbody></table></div>`
-      : "") +
-    (tasks.length
-      ? `<h2>Joining tasks for you</h2>${tasks.map((t) => `<label class="check"><input type="checkbox" data-mytask="${t.id}"> ${esc(t.title)} <small>${esc(t.employee_name)}${t.due_date ? ` · due ${fmtDate(t.due_date)}` : ""}</small></label>`).join("")}`
-      : "");
+  card.innerHTML = `<h2>Joining tasks for you</h2>${tasks.map((t) => `<label class="check"><input type="checkbox" data-mytask="${t.id}"> ${esc(t.title)} <small>${esc(t.employee_name)}${t.due_date ? ` · due ${fmtDate(t.due_date)}` : ""}</small></label>`).join("")}`;
   document.querySelector("#content").append(card);
   card.querySelectorAll("[data-mytask]").forEach(
     (c) =>
@@ -1402,11 +1441,36 @@ async function hiringApprovals(id) {
         await loadMe();
       }),
   );
-  card
-    .querySelectorAll("[data-feedback]")
-    .forEach(
-      (b) =>
-        (b.onclick = () =>
-          interviewDialog(Number(b.dataset.feedback), () => loadMe())),
-    );
+}
+// Interview feedback: the interviews someone is on the panel for, feedback to give, and what they
+// gave before. Submitted feedback goes to the job's recruiter straight away.
+async function interviewFeedbackPage(id) {
+  const iv = await api("/interviews/mine");
+  if (id !== renderId) return;
+  const due = iv.filter((i) => i.status === "scheduled");
+  const done = iv.filter((i) => i.status === "completed");
+  const when = (i) => new Date(i.scheduled_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+  const late = (i) => new Date(i.scheduled_at) < new Date();
+  document.querySelector("#content").innerHTML =
+    heading("Interview feedback", "Interviews you are on the panel for. Your feedback goes to the recruiter as soon as you submit it.") +
+    `<div class="card"><h2>Feedback to give${due.length ? ` <span class="pill">${due.length}</span>` : ""}</h2>${
+      due.length
+        ? `<div class="table-wrap"><table><thead><tr><th>Candidate</th><th>Round</th><th>When</th><th></th></tr></thead><tbody>${due
+            .map(
+              (i) =>
+                `<tr><td>${esc(i.candidate_name)}<small>${esc(i.opening_title || "")}</small></td><td>${esc(i.round_name)}</td><td>${when(i)}${late(i) ? '<small class="warn-text">Interview time has passed: feedback pending</small>' : ""}</td><td>${i.resume_url ? `<a href="${esc(i.resume_url)}" target="_blank" rel="noopener noreferrer">Resume</a> ` : ""}${i.meeting_url ? `<a href="${esc(i.meeting_url)}" target="_blank" rel="noopener noreferrer">Join meeting</a> ` : ""}<button class="secondary" data-feedback="${i.id}">Give feedback</button></td></tr>`,
+            )
+            .join("")}</tbody></table></div>`
+        : empty("Nothing to do", "Interviews you are asked to take appear here, with a notice when one is booked.")
+    }</div><div class="card"><h2>Feedback history</h2>${
+      done.length
+        ? `<div class="table-wrap"><table><thead><tr><th>Candidate</th><th>Round</th><th>Interview</th><th>Rating</th><th>Recommendation</th><th>Your notes</th></tr></thead><tbody>${done
+            .map(
+              (i) =>
+                `<tr><td>${esc(i.candidate_name)}<small>${esc(i.opening_title || "")}</small></td><td>${esc(i.round_name)}</td><td>${when(i)}</td><td>${i.rating ? `${i.rating}/5` : "—"}</td><td>${i.recommendation ? `<span class="pill ${/no/.test(i.recommendation) ? "neutral" : ""}">${REC[i.recommendation]}</span>` : "—"}</td><td>${esc((i.feedback || "").slice(0, 160))}${(i.feedback || "").length > 160 ? "…" : ""}</td></tr>`,
+            )
+            .join("")}</tbody></table></div>`
+        : empty("No feedback yet", "Feedback you submit is kept here.")
+    }</div>`;
+  document.querySelectorAll("[data-feedback]").forEach((b) => (b.onclick = () => interviewDialog(Number(b.dataset.feedback), () => render())));
 }

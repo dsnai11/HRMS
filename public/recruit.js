@@ -950,7 +950,7 @@ async function rmsPage(id) {
               `<tr class="${o.id === rmsOpening ? "selected" : ""}"><td><strong>${esc(o.title)}</strong><small>J${o.id} · ${esc(o.branch_name || "All branches")} · ${esc(o.status)}</small></td><td>${o.candidates}</td><td>${chips(o.sources) || '<span class="muted">—</span>'}</td><td><button class="secondary" data-rms-open="${o.id}">Open inbox</button></td></tr>`,
           )
           .join("")}</tbody></table></div>`
-      : empty("No job openings", "Create an opening under Hiring & exits first.")
+      : empty("No job openings", "Create an opening under Recruitment → Job openings first.")
   }</div>`;
   let inboxCard = "";
   if (inbox) {

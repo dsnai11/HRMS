@@ -260,7 +260,7 @@ export async function finishTest(app, t, marks, by) {
       .run(c.id, "pipeline", `Screening test ${score}% passed, but proctoring needs a look: ${review}`.slice(0, 500), null, at);
     const hr = (await staffWith(db, c.company_id, ["recruitment.manage"])).map((r) => r.id);
     if (hr.length)
-      await app.notify(hr, { companyId: c.company_id, kind: "hiring", title: `Check the test of ${c.name}`, body: `Passed with ${score}%, but ${review}. Open the candidate to see the photos and decide.`, link: "hiring" });
+      await app.notify(hr, { companyId: c.company_id, kind: "hiring", title: `Check the test of ${c.name}`, body: `Passed with ${score}%, but ${review}. Open the candidate to see the photos and decide.`, link: "rcandidates" });
   } else if (passed) await toManager(app, c, o, `Screening test ${score}% (pass mark ${t.pass_mark}%).`);
   else {
     await db.prepare("UPDATE candidates SET pipeline='test_failed',pipeline_at=? WHERE id=?").run(at, c.id);
@@ -306,7 +306,7 @@ async function toManager(app, c, o, why) {
       link: "requisitions",
     });
   if (hr.length)
-    await app.notify(hr, { companyId: c.company_id, kind: "hiring", title: `${c.name} passed screening for ${o.title}`, body: why, link: "hiring" });
+    await app.notify(hr, { companyId: c.company_id, kind: "hiring", title: `${c.name} passed screening for ${o.title}`, body: why, link: "rcandidates" });
 }
 
 /** Sends the screening test (making the job's questions first if needed); null when there is no test to send. */
@@ -812,7 +812,7 @@ export function registerAiHiring(router, app) {
       const hr = (await staffWith(db, t.company_id, ["recruitment.manage"])).map((r) => r.id);
       const c = await db.prepare("SELECT name FROM candidates WHERE id=?").get(t.candidate_id);
       if (hr.length)
-        await app.notify(hr, { companyId: t.company_id, kind: "hiring", title: `Screening test to mark: ${c.name}`, body: "The written answers need marking (no AI is set up).", link: "hiring" });
+        await app.notify(hr, { companyId: t.company_id, kind: "hiring", title: `Screening test to mark: ${c.name}`, body: "The written answers need marking (no AI is set up).", link: "rcandidates" });
     }
     return send(200, { ok: true });
   });

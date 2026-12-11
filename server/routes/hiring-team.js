@@ -122,7 +122,7 @@ export function registerHiringTeam(router, app) {
         kind: "hiring",
         title: toHr ? `${user.name} shortlisted ${c.name} after the interview: please make the offer` : `${user.name}: ${TEAM_VIEWS[view]} · ${c.name}`,
         body: note,
-        link: "hiring",
+        link: "rcandidates",
       });
     return send(200, { ok: true });
   });

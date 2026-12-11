@@ -546,3 +546,61 @@ test("assets are issued to one person at a time and shown to them", async (t) =>
     [],
   );
 });
+
+test("recruiter workspace: job statuses, dashboard with filters, feedback goes to the recruiter", async (t) => {
+  const w = await world(t);
+  const { call, people, db } = w;
+  const hr = people.hr.token;
+  const company = (await db.prepare("SELECT company_id FROM users WHERE id=?").get(people.hr.id)).company_id;
+  const sales = Number((await db.prepare("INSERT INTO departments(company_id,name,created_at) VALUES(?,?,?)").run(company, "Sales", new Date().toISOString())).lastInsertRowid);
+  const ops = Number((await db.prepare("INSERT INTO departments(company_id,name,created_at) VALUES(?,?,?)").run(company, "Operations", new Date().toISOString())).lastInsertRowid);
+  const so = (await call("/admin/openings", { title: "Sales Officer", positions: 3, department_id: sales, recruiter_id: people.hr.id }, hr)).data.id;
+  const bm = (await call("/admin/openings", { title: "Branch Manager", positions: 1, department_id: ops }, hr)).data.id;
+  const add = async (name, opening, stage) => {
+    const id = (await call("/admin/candidates", { name, email: `${name.toLowerCase().replace(/ /g, ".")}@example.test`, phone: "9876500000", opening_id: opening }, hr)).data.id;
+    if (stage) await db.prepare("UPDATE candidates SET stage=? WHERE id=?").run(stage, id);
+    return id;
+  };
+  const asha = await add("Asha Verma", so);
+  await add("Ravi Kumar", so, "screening");
+  await add("Meena Rao", so, "rejected");
+  await add("John Paul", so, "offer");
+  await add("Kiran Das", bm, "hired");
+  await db.prepare("UPDATE candidates SET created_at='2026-10-01T10:00:00.000Z' WHERE name='Kiran Das'").run();
+
+  // Statuses are set one job at a time; "Positions filled" is new.
+  assert.equal((await call(`/admin/openings/${bm}`, { status: "filled" }, hr, "PATCH")).status, 200);
+  assert.equal((await call(`/admin/openings/${bm}`, { status: "nonsense" }, hr, "PATCH")).status, 400);
+  const jobs = (await call("/admin/openings", undefined, hr)).data;
+  assert.deepEqual(Object.fromEntries(jobs.map((o) => [o.title, o.status])), { "Sales Officer": "open", "Branch Manager": "filled" });
+  assert.ok(jobs.find((o) => o.id === bm).closed_at, "a filled job is no longer open");
+
+  // Dashboard totals and filters.
+  const dash = async (q = "") => (await call(`/admin/recruitment/dashboard${q}`, undefined, hr)).data;
+  assert.deepEqual((await dash()).totals, { applications: 5, under_review: 2, shortlisted: 0, rejected: 1, selected: 2, openings: 2, positions: 4 });
+  assert.deepEqual((await dash(`?department_id=${sales}`)).totals.applications, 4);
+  assert.deepEqual((await dash("?status=filled")).openings.map((o) => o.title), ["Branch Manager"]);
+  assert.equal((await dash(`?opening_id=${bm}`)).totals.selected, 1);
+  assert.equal((await dash("?from=2026-11-01")).totals.applications, 4, "Kiran applied in October");
+  assert.equal((await dash("?to=2026-10-31")).totals.applications, 1);
+  assert.equal((await call("/admin/recruitment/dashboard", undefined, people.emp.token)).status, 403);
+
+  // The candidate list carries contact details, position and department.
+  const list = (await call("/admin/candidates", undefined, hr)).data;
+  const a = list.find((c) => c.id === asha);
+  assert.deepEqual([a.phone, a.email, a.opening_title, a.department_name], ["9876500000", "asha.verma@example.test", "Sales Officer", "Sales"]);
+
+  // Interview notices point to Interview feedback; submitted feedback reaches the job's recruiter.
+  const iv = await call(`/admin/candidates/${asha}/interviews`, { interviewer_id: people.mgr.id, round_name: "Round 1", scheduled_at: "2026-11-10T11:00:00+05:30", mode: "in_person" }, hr);
+  assert.equal(iv.status, 201, JSON.stringify(iv.data));
+  const notice = await db.prepare("SELECT link FROM notifications WHERE user_id=? AND kind='interview' ORDER BY id DESC").get(people.mgr.id);
+  assert.equal(notice.link, "feedback");
+  assert.equal((await call("/me", undefined, people.mgr.token)).data.interviewer, true);
+  assert.equal((await call("/me", undefined, people.emp.token)).data.interviewer, false);
+  assert.equal((await call(`/interviews/${iv.data.id}/feedback`, { rating: 4, recommendation: "strong_yes", feedback: "Good with customers" }, people.mgr.token)).status, 200);
+  const toRecruiter = await db.prepare("SELECT title,body,link FROM notifications WHERE user_id=? AND title LIKE 'Interview feedback%'").all(people.hr.id);
+  assert.deepEqual(toRecruiter, [{ title: "Interview feedback: Asha Verma (Round 1)", body: "MGR: strong yes, 4/5 · Sales Officer", link: "rcandidates" }]);
+  // History: the interviewer still sees it, now completed with their rating.
+  const mine = (await call("/interviews/mine", undefined, people.mgr.token)).data;
+  assert.deepEqual(mine.map((i) => [i.status, i.rating, i.recommendation]), [["completed", 4, "strong_yes"]]);
+});
