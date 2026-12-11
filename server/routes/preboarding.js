@@ -23,6 +23,7 @@ import { DEFAULT_CONSENT } from "../credit.js";
 import { loadCreditSettings } from "./credit.js";
 import { agreementsFor } from "./onboarding-plus.js";
 import { sortBundle, pageRange } from "../doc-sort.js";
+import { joiningProgress, joinerAppointmentLetter, sendAppointmentLetter } from "../onboarding-journey.js";
 
 const LINK_DAYS = 30;
 const MAX_DOCS = 12;
@@ -90,6 +91,19 @@ export function cleanForm(b, base = {}) {
       year: ["Year", 4],
       score: ["Score", 20],
     });
+  // Compliance: does the joiner have relatives working in the company? Mandatory before submit.
+  if (b.relatives_declared !== undefined)
+    f.relatives_declared = b.relatives_declared ? oneOf(b.relatives_declared, "Relatives in the company", ["yes", "no"]) : null;
+  if (b.relatives !== undefined)
+    f.relatives = rows(b.relatives, "Relatives", {
+      name: ["Relative's name", 100],
+      relation: ["Relation", 50],
+      employee_code: ["Their employee code", 30],
+      department: ["Their department or branch", 100],
+    });
+  // Experience: "no" for a fresher skips the previous-employment questions.
+  if (b.has_experience !== undefined)
+    f.has_experience = b.has_experience ? oneOf(b.has_experience, "Experience", ["yes", "no"]) : null;
   if (b.employment !== undefined)
     f.employment = rows(b.employment, "Previous employment", {
       employer: ["Employer", 120],
@@ -200,6 +214,15 @@ export function registerPreboarding(router, app) {
         "SELECT id,kind,name,mime,size,verified,created_at,bundle_id,pages,sorted_by,sort_note FROM preboarding_documents WHERE preboarding_id=? ORDER BY id",
       )
       .all(id);
+  // How complete the joiner is: every mandatory step (see onboarding-journey.js).
+  const progressFor = async (p, offer) =>
+    joiningProgress({
+      p,
+      offer,
+      docs: p ? await docsOf(p.id) : [],
+      agreements: await agreementsFor(db, p?.company_id ?? offer?.company_id, p?.candidate_id ?? offer?.candidate_id),
+      sensitive: p ? readSensitive(p) : {},
+    });
   const bundlesOf = async (id) => {
     const list = await db
       .prepare("SELECT id,name,size,pages,status,error,created_at,finished_at FROM preboarding_bundles WHERE preboarding_id=? ORDER BY id")
@@ -329,7 +352,12 @@ export function registerPreboarding(router, app) {
         sensitive: maskedSensitive(p),
         documents: await docsOf(p.id),
         bundles: await bundlesOf(p.id),
-        doc_kinds: KINDS.filter((k) => k !== "offer_letter"),
+        progress: await progressFor(p, offer),
+        appointment: p.appointment_sent_at
+          ? { sent_at: p.appointment_sent_at, accepted_at: p.appointment_accepted_at, letter: (await joinerAppointmentLetter(app, p))?.letter ?? null }
+          : null,
+        // Joiners upload their own papers; letters and transfer orders come from HR.
+        doc_kinds: KINDS.filter((k) => !["offer_letter", "transfer_letter", "hr_document"].includes(k)),
         credit: await creditInfo(p),
         agreements: (await agreementsFor(db, p.company_id, p.candidate_id)).map(
           (a) => ({
@@ -570,6 +598,36 @@ export function registerPreboarding(router, app) {
       return send(201, { id });
     },
   );
+  // The joiner reads the appointment letter and accepts it by typing their name.
+  router.post(
+    "/api/join/:token/appointment/accept",
+    { public: true },
+    async ({ req, params, body, send }) => {
+      openRate(req);
+      const { p, candidate } = await byToken(params.token);
+      if (!p.appointment_sent_at) throw new HttpError(409, "Your appointment letter has not been sent yet.");
+      if (p.appointment_accepted_at) return send(200, { ok: true });
+      const name = string((await body()).full_name, "Full name", 100);
+      if (name.trim().toLowerCase().replace(/\s+/g, " ") !== candidate.name.trim().toLowerCase().replace(/\s+/g, " "))
+        throw new HttpError(400, `Type your full name exactly as shown: ${candidate.name}.`);
+      await db
+        .prepare("UPDATE preboarding SET appointment_accepted_at=?,appointment_accepted_name=?,appointment_accepted_ip=? WHERE id=?")
+        .run(nowIso(), name, clientIp(req), p.id);
+      await db
+        .prepare("INSERT INTO candidate_events(candidate_id,kind,detail,actor_id,created_at) VALUES(?,?,?,?,?)")
+        .run(candidate.id, "appointment_accepted", `Accepted as "${name}"`, null, nowIso());
+      // Already hired (the letter went out late): the first-day block lifts too.
+      if (candidate.user_id)
+        await db.prepare("UPDATE users SET appointment_accepted_at=? WHERE id=?").run(nowIso(), candidate.user_id);
+      await app.notify(await hrIds(p.company_id), {
+        companyId: p.company_id,
+        kind: "hiring",
+        title: `${candidate.name} accepted the appointment letter`,
+        link: "hiring",
+      });
+      return send(200, { ok: true });
+    },
+  );
   router.post(
     "/api/join/:token/bundle",
     { public: true },
@@ -635,6 +693,13 @@ export function registerPreboarding(router, app) {
       }
       for (const a of await agreementsFor(db, p.company_id, p.candidate_id))
         if (a.required && !a.given_at) missing.push(`sign "${a.title}"`);
+      if (!["yes", "no"].includes(form.relatives_declared))
+        missing.push("answer whether any relative works in the company");
+      else if (form.relatives_declared === "yes" && !(form.relatives ?? []).some((r) => r.name && r.relation))
+        missing.push("give your relative's name and relation");
+      if (!["yes", "no"].includes(form.has_experience)) missing.push("answer whether you have work experience");
+      else if (form.has_experience === "yes" && !(form.employment ?? []).some((r) => r.employer))
+        missing.push("add your previous employment");
       const kinds = (await docsOf(p.id)).map((d) => d.kind);
       for (const [k, l] of [
         ["id_proof", "an ID proof"],
@@ -756,6 +821,8 @@ export function registerPreboarding(router, app) {
         sensitive: maskedSensitive(p),
         documents: await docsOf(p.id),
         bundles: await bundlesOf(p.id),
+        progress: await progressFor(p, await db.prepare("SELECT * FROM offers WHERE candidate_id=? AND status IN ('sent','accepted') ORDER BY id DESC").get(c.id)),
+        appointment: { sent_at: p.appointment_sent_at, accepted_at: p.appointment_accepted_at, accepted_name: p.appointment_accepted_name },
       });
     },
   );
@@ -905,6 +972,84 @@ export function registerPreboarding(router, app) {
     },
   );
   // Everyone due to join or recently joined, with how far their onboarding has got.
+  router.post(
+    "/api/admin/candidates/:id/appointment/send",
+    { perm: "recruitment.manage" },
+    async ({ user, params, companyId, send, audit }) => {
+      const c = await requireOwned(db, "candidates", integer(Number(params.id)), companyId, "candidate");
+      const p = await db.prepare("SELECT * FROM preboarding WHERE candidate_id=?").get(c.id);
+      if (!p) throw new HttpError(409, "Invite the candidate to the joining portal first.");
+      const r = await sendAppointmentLetter(app, p, user.id);
+      if (!r.sent) throw new HttpError(409, r.reason);
+      await audit("appointment_letter_sent", { candidateId: c.id });
+      return send(200, r);
+    },
+  );
+  // The signed-in new joiner's own appointment letter (first day, if not accepted before).
+  const myAppointment = async (user) => {
+    const c = await db.prepare("SELECT id FROM candidates WHERE user_id=? ORDER BY id DESC").get(user.id);
+    const p = c ? await db.prepare("SELECT * FROM preboarding WHERE candidate_id=?").get(c.id) : null;
+    return p ? { p, a: await joinerAppointmentLetter(app, p, { employeeCode: user.employee_code }) } : { p: null, a: null };
+  };
+  router.get("/api/my-appointment", async ({ user, send }) => {
+    const { a } = await myAppointment(user);
+    return send(200, {
+      required: Boolean(user.appointment_required),
+      accepted_at: user.appointment_accepted_at,
+      name: user.name,
+      letter: a?.letter ?? null,
+    });
+  });
+  router.post("/api/my-appointment/accept", async ({ req, user, body, send, audit }) => {
+    if (!user.appointment_required || user.appointment_accepted_at) return send(200, { ok: true });
+    const name = string((await body()).full_name, "Full name", 100);
+    const norm = (v) => v.trim().toLowerCase().replace(/\s+/g, " ");
+    if (norm(name) !== norm(user.name)) throw new HttpError(400, `Type your full name exactly as shown: ${user.name}.`);
+    const at = nowIso();
+    await db.prepare("UPDATE users SET appointment_accepted_at=? WHERE id=?").run(at, user.id);
+    const { p } = await myAppointment(user);
+    if (p && !p.appointment_accepted_at)
+      await db
+        .prepare("UPDATE preboarding SET appointment_sent_at=COALESCE(appointment_sent_at,?),appointment_accepted_at=?,appointment_accepted_name=?,appointment_accepted_ip=? WHERE id=?")
+        .run(at, at, name, clientIp(req), p.id);
+    await audit("appointment_accepted", { userId: user.id });
+    return send(200, { ok: true });
+  });
+  // Department contacts (SPoCs) sent to every joiner with the joining-day welcome mail.
+  router.get("/api/admin/onboarding/spocs", { perm: "recruitment.manage" }, async ({ companyId, send }) =>
+    send(200, {
+      spocs: await db.prepare("SELECT * FROM onboarding_spocs WHERE company_id=? ORDER BY sort,id").all(companyId),
+      appointment_days_before: (await db.prepare("SELECT appointment_days_before n FROM companies WHERE id=?").get(companyId)).n,
+    }),
+  );
+  router.post("/api/admin/onboarding/spocs", { perm: "recruitment.manage" }, async ({ companyId, body, send, audit }) => {
+    const b = await body();
+    const email = text(b.email, "Email", 254);
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "Enter a valid email.");
+    const n = Number((await db.prepare("SELECT COUNT(*) n FROM onboarding_spocs WHERE company_id=?").get(companyId)).n);
+    if (n >= 40) throw new HttpError(409, "Up to 40 contacts.");
+    const id = Number(
+      (
+        await db
+          .prepare("INSERT INTO onboarding_spocs(company_id,area,name,email,phone,sort,created_at) VALUES(?,?,?,?,?,?,?)")
+          .run(companyId, string(b.area, "Department or area", 80), string(b.name, "Name", 100), email, phone(b.phone, "Phone"), n, nowIso())
+      ).lastInsertRowid,
+    );
+    await audit("onboarding_spoc_added", { id });
+    return send(201, { id });
+  });
+  router.delete("/api/admin/onboarding/spocs/:id", { perm: "recruitment.manage" }, async ({ params, companyId, send, audit }) => {
+    await db.prepare("DELETE FROM onboarding_spocs WHERE id=? AND company_id=?").run(integer(Number(params.id)), companyId);
+    await audit("onboarding_spoc_removed", { id: Number(params.id) });
+    return send(200, { ok: true });
+  });
+  router.put("/api/admin/onboarding/appointment-days", { perm: "recruitment.manage" }, async ({ companyId, body, send, audit }) => {
+    const n = Number((await body()).days);
+    if (!Number.isInteger(n) || n < 0 || n > 30) throw new HttpError(400, "Choose 0 to 30 days.");
+    await db.prepare("UPDATE companies SET appointment_days_before=? WHERE id=?").run(n, companyId);
+    await audit("appointment_days_changed", { days: n });
+    return send(200, { ok: true });
+  });
   router.get(
     "/api/admin/onboarding/joiners",
     { perm: "recruitment.manage" },
@@ -938,6 +1083,16 @@ export function registerPreboarding(router, app) {
            WHERE u.company_id=? AND u.active=1 AND u.date_of_joining>=? ORDER BY u.date_of_joining DESC LIMIT 100`,
         )
         .all(companyId, addDays(today(), -60));
+      // Completion of every mandatory step, so the onboarding team can follow up before day one.
+      for (const row of pending) {
+        const p = await db.prepare("SELECT * FROM preboarding WHERE candidate_id=?").get(row.candidate_id);
+        const offer = await db.prepare("SELECT * FROM offers WHERE candidate_id=? AND status IN ('sent','accepted') ORDER BY id DESC").get(row.candidate_id);
+        const pr = await progressFor(p, { ...offer, company_id: companyId });
+        row.percent = pr.percent;
+        row.missing = pr.missing;
+        row.appointment_accepted = Boolean(p?.appointment_accepted_at);
+        row.appointment_sent = Boolean(p?.appointment_sent_at);
+      }
       return send(200, { pending, joined });
     },
   );

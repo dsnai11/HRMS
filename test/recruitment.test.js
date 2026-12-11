@@ -354,6 +354,17 @@ test("a candidate moves from opening to hired employee with an onboarding checkl
     .run(hire.data.user_id);
   const joiner = await w.signIn("asha@example.test");
   const own = (await call("/onboarding/mine", undefined, joiner)).data;
+  // Day one: the appointment letter comes first. Reading works; doing anything else waits.
+  const me = (await call("/me", undefined, joiner)).data;
+  assert.equal(me.appointment_pending, true);
+  const blocked = await call(`/onboarding-tasks/${own.find((x) => x.owner === "employee").id}/done`, {}, joiner);
+  assert.equal(blocked.status, 403);
+  assert.equal(blocked.data.code, "appointment_pending");
+  const apptLetter = (await call("/my-appointment", undefined, joiner)).data;
+  assert.match(apptLetter.letter.paragraphs.join(" "), /We confirm your appointment/);
+  assert.equal((await call("/my-appointment/accept", { full_name: "someone else" }, joiner)).status, 400);
+  assert.equal((await call("/my-appointment/accept", { full_name: me.user.name }, joiner)).status, 200);
+  assert.equal((await call("/me", undefined, joiner)).data.appointment_pending, false);
   const byOwner = (o) => own.find((x) => x.owner === o);
   assert.equal(
     (await call(`/onboarding-tasks/${byOwner("hr").id}/done`, {}, joiner))

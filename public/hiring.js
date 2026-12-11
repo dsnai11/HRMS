@@ -201,7 +201,8 @@ async function hiringTabHtml(tab) {
       api("/admin/onboarding/owners"),
       api("/admin/joining-documents"),
     ]);
-    return `${joiningSoonCard(pipeline.pending)}${readinessCard(pipeline.joined)}${probationCard(probation)}${ownersCard(owners)}${joiningDocsCard(joiningDocs)}<div class="card"><h2>New joiners</h2>${
+    const spocs = await api("/admin/onboarding/spocs");
+    return `${joiningSoonCard(pipeline.pending)}${readinessCard(pipeline.joined)}${probationCard(probation)}${spocCard(spocs)}${ownersCard(owners)}${joiningDocsCard(joiningDocs)}<div class="card"><h2>New joiners</h2>${
       people.length
         ? `<div class="table-wrap"><table><thead><tr><th>Employee</th><th>Joining</th><th>Progress</th><th>Overdue</th><th></th></tr></thead><tbody>${people.map((p) => `<tr><td>${esc(p.name)}<small>${esc(p.employee_code || "")}</small></td><td>${fmtDate(p.date_of_joining)}</td><td>${p.done || 0} of ${p.total}</td><td>${p.overdue ? `<span class="pill">${p.overdue}</span>` : "—"}</td><td><button class="secondary" data-onboard="${p.id}" data-name="${esc(p.name)}">Checklist</button></td></tr>`).join("")}</tbody></table></div>`
         : empty(
@@ -303,6 +304,33 @@ async function hiringWire(tab) {
     );
     each("[data-ats-fix]", (b) => openingDetailsDialog(Number(b.dataset.atsFix)));
   } else if (tab === "onboarding") {
+    on("#spoc-add", () =>
+      dialog(
+        "Add a contact for new joiners",
+        `${input("area", "Department or area (HR, IT, Payroll…)", "", "required maxlength=80")}${input("name", "Name", "", "required maxlength=100")}${input("phone", "Phone", "", 'maxlength="20"')}${input("email", "Email", "", 'type="email"')}`,
+        async (b) => {
+          await api("/admin/onboarding/spocs", b);
+          notice("Contact added.");
+        },
+      ),
+    );
+    each("[data-del-spoc]", (b) =>
+      busy(b, async () => {
+        await api(`/admin/onboarding/spocs/${b.dataset.delSpoc}`, undefined, "DELETE");
+        render();
+      }),
+    );
+    on("#appt-days", async () => {
+      const d = await api("/admin/onboarding/spocs");
+      dialog(
+        "Appointment letter timing",
+        `${input("days", "Days before the joining date (0 = only when HR sends it)", d.appointment_days_before, 'type="number" min="0" max="30" required')}<p class="muted full">Sent to the joiner's personal email once they have accepted the offer, with a link to accept it.</p>`,
+        async (b) => {
+          await api("/admin/onboarding/appointment-days", { days: Number(b.days) }, "PUT");
+          notice("Saved.");
+        },
+      );
+    });
     each("[data-pre-cand]", (b) => candidateView(Number(b.dataset.preCand)));
     onboardingPlusWire();
     probationWire();
@@ -764,10 +792,18 @@ async function openFile(url) {
   setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
 }
 function joiningSoonCard(rows) {
-  return `<div class="card"><div class="card-head"><div><h2>Joining soon</h2><p class="muted">Candidates with an offer out: where their offer and joining details stand.</p></div></div>${
+  return `<div class="card"><div class="card-head"><div><h2>Joining soon</h2><p class="muted">Candidates with an offer out, and how complete their onboarding is (every mandatory step). Follow up with anyone below 100% before their joining date.</p></div></div>${
     rows.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Candidate</th><th>Joining</th><th>Offer</th><th>Joining details</th><th>Documents</th><th>Policies</th><th>Credit</th><th></th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.name)}<small>${esc(r.designation)}</small></td><td>${fmtDate(r.joining_date)}</td><td><span class="pill ${r.offer_status === "accepted" ? "" : "neutral"}">${OFFER_STATUS[r.offer_status]}</span></td><td>${r.preboarding_status ? `<span class="pill ${r.preboarding_status === "verified" ? "" : "neutral"}">${PRE_STATUS[r.preboarding_status]}</span>` : '<span class="muted">Not invited</span>'}</td><td>${r.docs ? `${r.docs_verified} of ${r.docs} verified` : "—"}</td><td>${r.agreements_required ? `${r.agreements_signed} of ${r.agreements_required} signed` : "—"}</td><td>${r.credit_risk ? `<span class="pill ${RISK_PILL[r.credit_risk]}">${{ low: "Low", medium: "Medium", high: "High" }[r.credit_risk]} risk</span>` : r.credit_consent ? "Consent given" : "—"}</td><td><button class="secondary" data-pre-cand="${r.candidate_id}">Open</button></td></tr>`).join("")}</tbody></table></div>`
+      ? `<div class="table-wrap"><table><thead><tr><th>Candidate</th><th>Complete</th><th>Joining</th><th>Offer</th><th>Joining details</th><th>Documents</th><th>Policies</th><th>Credit</th><th></th></tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.name)}<small>${esc(r.designation)}</small></td><td><strong>${r.percent ?? 0}%</strong><progress class="pct-bar" value="${r.percent ?? 0}" max="100" aria-label="Onboarding complete">${r.percent ?? 0}%</progress>${r.missing?.length ? `<small>Missing: ${esc(r.missing.join(", "))}</small>` : ""}${r.appointment_sent ? `<small>Appointment letter: ${r.appointment_accepted ? "accepted" : "not accepted yet"}</small>` : ""}</td><td>${fmtDate(r.joining_date)}</td><td><span class="pill ${r.offer_status === "accepted" ? "" : "neutral"}">${OFFER_STATUS[r.offer_status]}</span></td><td>${r.preboarding_status ? `<span class="pill ${r.preboarding_status === "verified" ? "" : "neutral"}">${PRE_STATUS[r.preboarding_status]}</span>` : '<span class="muted">Not invited</span>'}</td><td>${r.docs ? `${r.docs_verified} of ${r.docs} verified` : "—"}</td><td>${r.agreements_required ? `${r.agreements_signed} of ${r.agreements_required} signed` : "—"}</td><td>${r.credit_risk ? `<span class="pill ${RISK_PILL[r.credit_risk]}">${{ low: "Low", medium: "Medium", high: "High" }[r.credit_risk]} risk</span>` : r.credit_consent ? "Consent given" : "—"}</td><td><button class="secondary" data-pre-cand="${r.candidate_id}">Open</button></td></tr>`).join("")}</tbody></table></div>`
       : empty("Nobody waiting to join", "Offers that are sent appear here.")
+  }</div>`;
+}
+// Department contacts for new joiners, sent with the welcome mail on their joining day.
+function spocCard(d) {
+  return `<div class="card"><div class="card-head"><div><h2>Joining day: welcome mail and contacts (SPoCs)</h2><p class="muted">Every new joiner gets a welcome mail on their joining day (from 9 am) with this list, so they know whom to ask. The appointment letter goes out ${d.appointment_days_before ? `<strong>${d.appointment_days_before} days</strong> before joining` : "<strong>only when you send it</strong>"}; joiners must accept it before their first-day steps.</p></div><div class="actions"><button class="secondary" id="spoc-add">Add contact</button><button class="ghost" id="appt-days">Appointment letter timing</button></div></div>${
+    d.spocs.length
+      ? `<div class="table-wrap"><table><thead><tr><th>Department or area</th><th>Name</th><th>Phone</th><th>Email</th><th></th></tr></thead><tbody>${d.spocs.map((x) => `<tr><td>${esc(x.area)}</td><td>${esc(x.name)}</td><td>${esc(x.phone || "")}</td><td>${esc(x.email || "")}</td><td><button class="ghost" data-del-spoc="${x.id}">Remove</button></td></tr>`).join("")}</tbody></table></div>`
+      : empty("No contacts yet", "Add one contact per department: HR, IT, payroll, admin and so on.")
   }</div>`;
 }
 function probationCard(rows) {
@@ -848,6 +884,8 @@ function preboardingPanel(pre) {
       f.emergency_name &&
         `${f.emergency_name} · ${f.emergency_phone || ""} ${f.emergency_relation ? `(${f.emergency_relation})` : ""}`,
     ],
+    ["Relatives in the company", f.relatives_declared === "no" ? "None" : f.relatives_declared === "yes" ? (f.relatives ?? []).map((r) => `${r.name} (${r.relation}${r.employee_code ? `, ${r.employee_code}` : ""}${r.department ? `, ${r.department}` : ""})`).join("; ") || "Yes (details missing)" : ""],
+    ["Experience", f.has_experience === "no" ? "Fresher" : f.has_experience === "yes" ? (f.employment ?? []).map((r) => `${r.employer}${r.role ? `, ${r.role}` : ""}`).join("; ") : ""],
     ["PAN", pre.sensitive.pan],
     ["UAN", pre.sensitive.uan],
     [
@@ -856,7 +894,9 @@ function preboardingPanel(pre) {
         `${pre.sensitive.bank_name || ""} ${pre.sensitive.bank_account} · ${pre.sensitive.ifsc || ""}`,
     ],
   ].filter(([, v]) => v);
-  return `<h3>Joining portal</h3><p><span class="pill ${pre.status === "verified" ? "" : "neutral"}">${PRE_STATUS[pre.status]}</span> <small class="muted">${pre.last_opened_at ? `Last opened ${time(pre.last_opened_at)}` : "Not opened yet"} · link ${pre.expired ? "expired" : `valid to ${fmtDate(pre.expires_at.slice(0, 10))}`}</small></p>${pre.hr_note ? `<p class="muted">Sent back: ${esc(pre.hr_note)}</p>` : ""}${rows.map(([k, v]) => `<div class="activity"><small>${k}</small><br>${esc(v)}</div>`).join("")}${
+  const pr = pre.progress;
+  const appt = pre.appointment ?? {};
+  return `<h3>Joining portal</h3>${pr ? `<p><strong>${pr.percent}% complete</strong></p><progress class="pct-bar wide" value="${pr.percent}" max="100" aria-label="Onboarding complete">${pr.percent}%</progress>${pr.missing.length ? `<p class="muted">Missing: ${esc(pr.missing.join(", "))}</p>` : ""}` : ""}<p>Appointment letter: ${appt.accepted_at ? `<span class="pill">Accepted ${fmtDate(appt.accepted_at.slice(0, 10))}</span>` : appt.sent_at ? '<span class="pill neutral">Sent, not accepted yet</span>' : '<span class="pill neutral">Not sent yet</span> <small class="muted">It goes out by itself before the joining date</small>'} ${appt.accepted_at ? "" : `<button class="ghost" id="appt-send">${appt.sent_at ? "Send again" : "Send now"}</button>`}</p><p><span class="pill ${pre.status === "verified" ? "" : "neutral"}">${PRE_STATUS[pre.status]}</span> <small class="muted">${pre.last_opened_at ? `Last opened ${time(pre.last_opened_at)}` : "Not opened yet"} · link ${pre.expired ? "expired" : `valid to ${fmtDate(pre.expires_at.slice(0, 10))}`}</small></p>${pre.hr_note ? `<p class="muted">Sent back: ${esc(pre.hr_note)}</p>` : ""}${rows.map(([k, v]) => `<div class="activity"><small>${k}</small><br>${esc(v)}</div>`).join("")}${
     pre.documents.length
       ? `<div class="table-wrap"><table><thead><tr><th>Document</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>${pre.documents.map((d) => `<tr><td>${esc(d.name)}${d.pages ? `<small>${/[–,]/.test(d.pages) ? "Pages" : "Page"} ${esc(d.pages)} of the combined PDF${d.sorted_by === "auto" ? " · sorted automatically" : ""}</small>` : ""}${d.sort_note ? `<small class="warn-text">${esc(d.sort_note)}</small>` : ""}</td><td><select data-pre-kind="${d.id}" data-unnamed="${d.name.startsWith("Not recognised") ? 1 : 0}" aria-label="Type of ${esc(d.name)}">${Object.entries(PRE_KIND).map(([k, l]) => `<option value="${k}" ${k === d.kind ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></td><td><span class="pill ${d.verified ? "" : "neutral"}">${d.verified ? "Verified" : "Not verified"}</span></td><td><button class="secondary" data-pre-doc="${d.id}">View</button> <button class="ghost" data-pre-verify="${d.id}" data-on="${d.verified ? 0 : 1}">${d.verified ? "Unverify" : "Verify"}</button></td></tr>`).join("")}</tbody></table></div>`
       : '<p class="muted">No documents uploaded yet.</p>'
@@ -866,6 +906,15 @@ function wirePreboarding(id, pre, reopen) {
   if (!pre) return;
   const on = (s, fn) =>
     document.querySelector(`dialog ${s}`)?.addEventListener("click", fn);
+  on("#appt-send", async () => {
+    try {
+      const r = await api(`/admin/candidates/${id}/appointment/send`, {});
+      notice(r.emailed ? "Appointment letter emailed with a new joining link." : "Saved, but no email went out (no email address, or email is not set up). Share the joining link yourself.");
+      await reopen();
+    } catch (e) {
+      notice(e.message, true);
+    }
+  });
   on("#pre-bundle", () =>
     dialog(
       "Upload all documents as one PDF",

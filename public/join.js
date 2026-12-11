@@ -63,6 +63,18 @@ function rows(kind, list, n, fields) {
       .join("")}</div>`;
   }).join("");
 }
+function yesNo(name, value, ro) {
+  return `<div class="join-yesno" role="radiogroup">${[["yes", "Yes"], ["no", "No"]]
+    .map(([v, l]) => `<label class="check"><input type="radio" name="${name}" value="${v}" ${value === v ? "checked" : ""} ${ro}> ${l}</label>`)
+    .join("")}</div>`;
+}
+// How complete the joiner is, with what is still missing.
+function progressHtml(pr) {
+  if (!pr) return "";
+  return `<div class="card join-progress"><div class="join-progress-head"><strong>Your onboarding is ${pr.percent}% complete</strong></div><progress class="join-bar" value="${pr.percent}" max="100" aria-label="Onboarding complete">${pr.percent}%</progress>${
+    pr.missing.length ? `<p class="muted">Still to do: ${pr.missing.map(esc).join(", ")}.</p>` : '<p class="muted">Everything is done. Thank you.</p>'
+  }</div>`;
+}
 function steps(d) {
   const accepted = d.offer?.status === "accepted";
   const sent = ["submitted", "verified"].includes(d.status);
@@ -75,7 +87,7 @@ function draw() {
   const o = d.offer;
   const f = d.form;
   const s = d.sensitive;
-  let html = `<header><img class="page-logo" src="/brand/logo.png" alt=""><p class="eyebrow">${esc(d.company)}</p><h1>Welcome, ${esc(d.name)}</h1></header>${steps(d)}<p id="msg" class="muted" role="status"></p>`;
+  let html = `<header><img class="page-logo" src="/brand/logo.png" alt=""><p class="eyebrow">${esc(d.company)}</p><h1>Welcome, ${esc(d.name)}</h1></header>${steps(d)}<p id="msg" class="muted" role="status"></p>${progressHtml(d.progress)}`;
   if (!o) {
     box.innerHTML =
       html +
@@ -98,6 +110,12 @@ function draw() {
     wire();
     return;
   }
+  if (d.appointment?.letter)
+    html += `<div class="card" id="appointment-card"><h2>Your appointment letter</h2><div class="join-letter">${d.appointment.letter.paragraphs.map((p) => `<p>${esc(p)}</p>`).join("")}<p><strong>${esc(d.appointment.letter.signoff)}</strong></p></div>${
+      d.appointment.accepted_at
+        ? `<div class="join-ok">You accepted your appointment letter on ${fmt(d.appointment.accepted_at.slice(0, 10))}.</div>`
+        : `<form id="appointment"><p class="muted">Please accept it before your first day: you can continue on your first day only after accepting it.</p><label>To accept, type your full name: <em>${esc(d.name)}</em><input name="full_name" autocomplete="name" required maxlength="100"></label><div class="actions spaced"><button type="submit">I accept my appointment letter</button></div></form>`
+    }</div>`;
   if (d.status === "verified")
     html += `<div class="join-ok">HR has verified your details. We look forward to seeing you on ${fmt(o.joining_date)}. Your login will be shared by HR.</div>`;
   else if (d.status === "submitted")
@@ -141,12 +159,20 @@ function draw() {
     ["year", "Year", 'maxlength="4" inputmode="numeric"'],
     ["score", "Score"],
   ]).replaceAll("<input ", `<input ${ro} `)}
-  <h2>Previous employment</h2>${rows("job", f.employment || [], 3, [
+  <h2>Relatives in the company <small>(required)</small></h2><p class="muted">Does any relative of yours (family or in-laws) work at ${esc(d.company)} now?</p>${yesNo("relatives_declared", f.relatives_declared, ro)}
+  <div id="relatives-rows" ${f.relatives_declared === "yes" ? "" : "hidden"}>${rows("rel", f.relatives || [], 2, [
+    ["name", "Relative's name"],
+    ["relation", "Relation"],
+    ["employee_code", "Employee code"],
+    ["department", "Branch or dept."],
+  ]).replaceAll("<input ", `<input ${ro} `)}</div>
+  <h2>Experience <small>(required)</small></h2><p class="muted">Have you worked before?</p>${yesNo("has_experience", f.has_experience, ro)}
+  <div id="experience-rows" ${f.has_experience === "yes" ? "" : "hidden"}><h3>Previous employment</h3>${rows("job", f.employment || [], 3, [
     ["employer", "Employer"],
     ["role", "Role"],
     ["from", "From", 'type="month"'],
     ["to", "To", 'type="month"'],
-  ]).replaceAll("<input ", `<input ${ro} `)}`;
+  ]).replaceAll("<input ", `<input ${ro} `)}</div>`;
   if (d.encryption_configured)
     html += `<h2>Bank and ID numbers</h2><p class="muted">These are stored encrypted and shown only to authorised payroll staff.</p><div class="form-grid">
     <label>PAN<input name="pan" value="${esc(s.pan)}" maxlength="10" autocapitalize="characters" ${ro}></label>
@@ -155,6 +181,14 @@ function draw() {
     <label>Bank name<input name="bank_name" value="${esc(s.bank_name)}" maxlength="60" ${ro}></label>
     <label>Account number<input name="bank_account" value="${esc(s.bank_account)}" maxlength="20" inputmode="numeric" ${ro}></label>
     <label>IFSC<input name="ifsc" value="${esc(s.ifsc)}" maxlength="11" autocapitalize="characters" ${ro}></label></div>`;
+  const photo = d.documents.find((x) => x.kind === "photo");
+  html += `<h2>Photograph for your ID card <small>(required)</small></h2><p class="muted">A clear passport-size photo, face in front, plain background. JPG or PNG up to 2 MB. Your ID card is made from it, and you cannot submit without it.</p>${
+    photo
+      ? `<div class="join-ok">Photo uploaded: ${esc(photo.name)}.${d.editable ? ' <button type="button" class="ghost" data-del="' + photo.id + '">Replace</button>' : ""}</div>`
+      : d.editable
+        ? `<div class="form-grid"><label>Photo<input type="file" id="photo-file" accept="image/jpeg,image/png"></label></div><div class="actions"><button type="button" class="secondary" id="photo-add">Upload photo</button></div>`
+        : ""
+  }`;
   html += `<h2>Documents</h2><p class="muted">PDF, JPG or PNG up to 2 MB each. An ID proof and an address proof are required.</p>${
     d.documents.length
       ? d.documents
@@ -210,6 +244,20 @@ function collect() {
       score: g(`edu_score_${i}`),
     }))
     .filter((r) => Object.values(r).some(Boolean));
+  const pick = (n) => form.querySelector(`input[name=${n}]:checked`)?.value ?? "";
+  out.relatives_declared = pick("relatives_declared");
+  out.relatives =
+    out.relatives_declared === "yes"
+      ? [0, 1]
+          .map((i) => ({
+            name: g(`rel_name_${i}`),
+            relation: g(`rel_relation_${i}`),
+            employee_code: g(`rel_employee_code_${i}`),
+            department: g(`rel_department_${i}`),
+          }))
+          .filter((r) => Object.values(r).some(Boolean))
+      : [];
+  out.has_experience = pick("has_experience");
   out.employment = [0, 1, 2]
     .map((i) => ({
       employer: g(`job_employer_${i}`),
@@ -218,6 +266,8 @@ function collect() {
       to: g(`job_to_${i}`),
     }))
     .filter((r) => Object.values(r).some(Boolean));
+  // A fresher has no previous employment to keep.
+  if (out.has_experience === "no") out.employment = [];
   if (data.encryption_configured)
     for (const k of [
       "pan",
@@ -268,6 +318,30 @@ function wire() {
         await reload("Offer accepted. Please fill in your details below.");
       },
     );
+  const appt = box.querySelector("#appointment");
+  if (appt)
+    appt.onsubmit = guard(appt.querySelector("button[type=submit]"), async () => {
+      await call("/appointment/accept", { full_name: appt.elements.full_name.value });
+      await reload("Appointment letter accepted. Thank you.");
+    });
+  for (const [name, id] of [["relatives_declared", "#relatives-rows"], ["has_experience", "#experience-rows"]])
+    box.querySelectorAll(`input[name=${name}]`).forEach((r) =>
+      r.addEventListener("change", () => {
+        box.querySelector(id).hidden = r.value !== "yes";
+      }),
+    );
+  box.querySelector("#photo-add")?.addEventListener(
+    "click",
+    guard(box.querySelector("#photo-add"), async () => {
+      const file = box.querySelector("#photo-file").files[0];
+      if (!file) throw new Error("Choose your photo first.");
+      if (!["image/jpeg", "image/png"].includes(file.type)) throw new Error("Use a JPG or PNG photo.");
+      if (file.size > 2 * 1024 * 1024) throw new Error("The photo can be up to 2 MB.");
+      await saveForm();
+      await call("/documents", { kind: "photo", name: "ID card photo", mime: file.type, data: await toBase64(file) });
+      await reload("Photo uploaded.");
+    }),
+  );
   box.querySelector("#decline")?.addEventListener("click", () => {
     box.querySelector("#decline-form").hidden = false;
   });

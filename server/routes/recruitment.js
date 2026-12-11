@@ -1061,6 +1061,19 @@ export function registerRecruitment(router, app) {
             buddyId ?? null,
             userId,
           );
+        // Onboarding journey: the appointment letter must be accepted before the first-day steps
+        // (already done if the joiner accepted it before joining); the welcome mail goes out on
+        // the joining day, to the personal email too.
+        const preRow = await db.prepare("SELECT appointment_accepted_at FROM preboarding WHERE candidate_id=?").get(c.id);
+        const todayIs = app.dayOf(nowIso());
+        await db
+          .prepare("UPDATE users SET appointment_required=1,appointment_accepted_at=?,welcome_due=?,personal_email=? WHERE id=?")
+          .run(
+            preRow?.appointment_accepted_at ?? null,
+            offer.joining_date >= addDays(todayIs, -3) ? 1 : 0,
+            c.email && c.email.toLowerCase() !== String(mail).toLowerCase() ? c.email : null,
+            userId,
+          );
         if (pre) {
           // The joining photograph becomes the profile photo.
           const photo = pre.documents.find((d) => d.kind === "photo" && ["image/jpeg", "image/png"].includes(d.mime));

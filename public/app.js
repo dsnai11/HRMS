@@ -38,6 +38,8 @@ async function loadMe() {
     // Kinds of case (grievance, POSH, whistleblower) this person handles.
     case_kinds: p.case_kinds ?? [],
     stands_in: Boolean(p.stands_in),
+    // A new joiner accepts the appointment letter before anything else on day one.
+    appointment_pending: Boolean(p.appointment_pending),
   };
   companies = me.role === "super_admin" ? await api("/admin/companies") : [];
 }
@@ -723,6 +725,27 @@ async function transferAckCheck() {
   pop.querySelector("#ack-yes").onclick = act("acknowledge");
   pop.querySelector("#ack-later")?.addEventListener("click", act("skip"));
 }
+// First day: the appointment letter, accepted by typing one's name, before anything else.
+async function appointmentGate(id) {
+  const d = await api("/my-appointment");
+  if (id !== renderId) return;
+  const l = d.letter;
+  document.querySelector("#content").innerHTML =
+    heading("Welcome! First, your appointment letter", "Please read it and accept it to continue with your first-day steps.") +
+    `<div class="card"><div class="join-letter">${l ? l.paragraphs.map((p) => `<p>${esc(p)}</p>`).join("") + `<p><strong>${esc(l.signoff)}</strong></p>` : "<p>Your appointment letter is with HR. Please accept below to confirm your appointment.</p>"}</div><form id="appt-accept"><label>To accept, type your full name: <em>${esc(d.name)}</em><input name="full_name" autocomplete="name" required maxlength="100"></label><div class="actions spaced"><button type="submit">I accept my appointment letter</button></div></form></div>`;
+  document.querySelector("#appt-accept").onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      await api("/my-appointment/accept", { full_name: e.target.full_name.value });
+      me.appointment_pending = false;
+      notice("Thank you. Welcome aboard!");
+      page = landing();
+      await render();
+    } catch (err) {
+      notice(err.message, true);
+    }
+  };
+}
 async function render() {
   const id = ++renderId;
   // Announcements are on the front page (older alerts still link to the old page).
@@ -735,6 +758,10 @@ async function render() {
       "Your company requires it for accounts with HR or admin rights. It takes a minute with an authenticator app on your phone.",
     );
     await twoFactorSetupCard(id, true);
+    return;
+  }
+  if (me.appointment_pending && !me.must_change_password) {
+    await appointmentGate(id);
     return;
   }
   if (me.must_change_password) {

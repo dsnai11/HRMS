@@ -56,7 +56,7 @@ export function appointmentLetter({
     to: person.name,
     paragraphs: [
       `Dear ${person.name},`,
-      `We confirm your appointment with ${company}${where ? ` as ${where}` : ""}, with effect from ${longDate(joined)}. Your employee code is ${person.employee_code ?? "—"}.`,
+      `We confirm your appointment with ${company}${where ? ` as ${where}` : ""}, with effect from ${longDate(joined)}. ${person.employee_code ? `Your employee code is ${person.employee_code}.` : "Your employee code will be given to you on your first day."}`,
       ...(gross
         ? [
             `Your monthly gross salary is ${inr(gross)} (${inr(gross * 12)} a year), with statutory deductions as applicable.`,

@@ -243,6 +243,8 @@ export function registerAuth(router, app) {
       const hm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
       return send(200, {
         user: { ...safeUser(user), designation: job?.designation ?? null },
+        // A new joiner who has not accepted the appointment letter sees it first (index.js holds the rest).
+        appointment_pending: Boolean(user.appointment_required && !user.appointment_accepted_at),
         ...(user.needs_2fa ? { needs_2fa: true } : {}),
         company: company && {
           id: company.id,
