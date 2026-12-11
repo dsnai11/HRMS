@@ -16,6 +16,9 @@ const KIND = {
   experience: "Experience / relieving letter",
   bank: "Cancelled cheque / passbook",
   photo: "Passport-size photograph (needed; JPG or PNG)",
+  medical: "Medical certificate",
+  form16: "Form 16",
+  esi_card: "ESI card",
   other: "Other",
 };
 const fmt = (d) =>
@@ -157,11 +160,25 @@ function draw() {
       ? d.documents
           .map(
             (x) =>
-              `<div class="join-doc"><span>${esc(x.name)} · ${esc(KIND[x.kind] || x.kind)}${x.verified ? " · verified" : ""}</span>${d.editable ? `<button type="button" class="ghost" data-del="${x.id}">Remove</button>` : ""}</div>`,
+              `<div class="join-doc"><span>${esc(x.name)}${(KIND[x.kind] || x.kind).toLowerCase().startsWith(x.name.toLowerCase().split(" (")[0]) ? "" : ` · ${esc(KIND[x.kind] || x.kind)}`}${x.pages ? ` · ${/[–,]/.test(x.pages) ? "pages" : "page"} ${esc(x.pages)} of your PDF` : ""}${x.verified ? " · verified" : ""}</span>${d.editable ? `<button type="button" class="ghost" data-del="${x.id}">Remove</button>` : ""}</div>`,
           )
           .join("")
       : ""
   }`;
+  html += (d.bundles || [])
+    .map(
+      (b) =>
+        `<p class="muted">${esc(b.name)}: ${
+          b.status === "sorting"
+            ? '<strong id="sorting">sorting the pages…</strong>'
+            : b.status === "failed"
+              ? `could not be sorted. ${esc(b.error || "")}`
+              : `${b.pages} pages, sorted into the documents above. Remove any that are wrong.`
+        }</p>`,
+    )
+    .join("");
+  if (d.editable)
+    html += `<h3>All your documents in one PDF?</h3><p class="muted">Upload it here (up to 20 MB). We find each document in it, such as PAN, Aadhaar, marksheets and relieving letter, and file it for you. Upload your photograph separately as a JPG or PNG.</p><div class="form-grid"><label>Combined PDF<input type="file" id="bundle-file" accept="application/pdf"></label></div><div class="actions"><button type="button" class="secondary" id="bundle-add">Upload and sort</button></div><h3>Or one document at a time</h3>`;
   if (d.editable)
     html += `<div class="form-grid"><label>Document type<select id="doc-kind">${d.doc_kinds.map((k) => `<option value="${k}">${esc(KIND[k] || k)}</option>`).join("")}</select></label><label>File<input type="file" id="doc-file" accept="application/pdf,image/jpeg,image/png"></label></div><div class="actions"><button type="button" class="secondary" id="doc-add">Upload document</button></div>`;
   if (d.editable)
@@ -322,6 +339,30 @@ function wire() {
       await reload("Uploaded.");
     }),
   );
+  box.querySelector("#bundle-add")?.addEventListener(
+    "click",
+    guard(box.querySelector("#bundle-add"), async () => {
+      const file = box.querySelector("#bundle-file").files[0];
+      if (!file) throw new Error("Choose the PDF first.");
+      if (file.type !== "application/pdf") throw new Error("Choose a PDF file.");
+      if (file.size > 20 * 1024 * 1024) throw new Error("The PDF can be up to 20 MB.");
+      await saveForm();
+      await call("/bundle", {
+        name: file.name.replace(/\.[^.]+$/, "").slice(0, 100) || "documents",
+        mime: "application/pdf",
+        data: await toBase64(file),
+      });
+      await reload("Uploaded. Your documents are being sorted: this takes a few seconds a page.");
+    }),
+  );
+  // While a PDF is being sorted, look again every few seconds (what was typed is saved first).
+  if (box.querySelector("#sorting"))
+    setTimeout(async () => {
+      if (!box.querySelector("#sorting")) return;
+      // A half-filled form that cannot be saved yet is not wiped by a redraw.
+      if (data.editable && !(await saveForm().then(() => true, () => false))) return;
+      await reload();
+    }, 4000);
   box.querySelectorAll("[data-del]").forEach((b) => {
     b.onclick = guard(b, async () => {
       await saveForm();
