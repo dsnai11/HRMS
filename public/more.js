@@ -12,8 +12,51 @@ const DOC_KIND = {
   photo: "Photo",
   esi_card: "ESI card (e-Pehchan)",
   hr_document: "HR document (letter, certificate…)",
+  transfer_letter: "Transfer letter / order",
+  pf_document: "PF document (Form 11, nomination, UAN)",
   other: "Other",
 };
+// Folders on an employee's file (server/routes/documents.js has the same list).
+const DOC_FOLDERS = {
+  kyc: { label: "KYC", kinds: ["id_proof", "address_proof", "pan", "photo", "bank"] },
+  personal: { label: "Personal Documents", kinds: ["education", "experience", "medical", "other"] },
+  pf: { label: "PF Document", kinds: ["pf_document"] },
+  transfer: { label: "Transfer", kinds: ["transfer_letter"] },
+  hr: { label: "HR letters & tax", kinds: ["offer_letter", "hr_document", "form16", "esi_card"] },
+};
+// Standard file name for bulk uploads (server/routes/bulk-documents.js reads the same words).
+const DOC_NAME_GUIDE = [
+  ["KYC", "AADHAAR, PASSPORT, VOTERID", "ID proof"],
+  ["KYC", "ADDRESS", "Address proof"],
+  ["KYC", "PAN", "PAN card"],
+  ["KYC", "PHOTO", "Photo"],
+  ["KYC", "BANK, CHEQUE", "Bank proof"],
+  ["Personal Documents", "EDU", "Education"],
+  ["Personal Documents", "EXP, RELIEVING", "Experience letter"],
+  ["Personal Documents", "MEDICAL", "Medical"],
+  ["Personal Documents", "OTHER", "Other"],
+  ["PF Document", "PF, UAN, FORM11", "PF document"],
+  ["Transfer", "TRANSFER", "Transfer letter / order"],
+  ["HR letters & tax", "OFFER, APPOINTMENT", "Offer / appointment letter"],
+  ["HR letters & tax", "LETTER, HRDOC", "HR document"],
+  ["HR letters & tax", "FORM16", "Form 16"],
+  ["HR letters & tax", "ESI", "ESI card"],
+];
+function nameGuideHtml() {
+  return `<p>Name each file <code>EMPLOYEECODE_TYPE_anything.pdf</code>. The employee code comes first, then one type word, then anything you like (or nothing). Upper or lower case both work.</p><p class="muted">Examples: <code>LIFC0101_PAN.pdf</code> · <code>LIFC0101_AADHAAR.jpg</code> · <code>LIFC0101_TRANSFER_Jaipur-to-Ajmer.pdf</code> · <code>LIFC0101_PF_Form11.pdf</code></p><div class="table-wrap"><table><thead><tr><th>Folder</th><th>Type word</th><th>Saved as</th></tr></thead><tbody>${DOC_NAME_GUIDE.map(([f, w, l]) => `<tr><td>${esc(f)}</td><td><code>${esc(w)}</code></td><td>${esc(l)}</td></tr>`).join("")}</tbody></table></div><p class="muted">PDF, JPG or PNG, up to 2 MB each. A file without a type word gets the type you choose on the page.</p>`;
+}
+// The naming guide as a spreadsheet (CSV opens in Excel), to share with branches.
+function downloadNameGuide() {
+  const rows = [["Folder", "Type word to use in the file name", "Saved as", "Example file name"], ...DOC_NAME_GUIDE.map(([f, w, l]) => [f, w, l, `LIFC0101_${w.split(", ")[0]}.pdf`])];
+  const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  a.download = "document-file-name-format.csv";
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
 const REVIEW_STATUS = {
   pending_self: "Waiting for self-review",
   pending_manager: "Waiting for manager",
@@ -72,10 +115,10 @@ function wireDocs(scope, reload) {
         })),
   );
 }
-function uploadDialog(userId) {
+function uploadDialog(userId, kinds = Object.keys(DOC_KIND)) {
   dialog(
     "Add a document",
-    `${sel("kind", "Type", Object.entries(DOC_KIND))}${input("name", "Name", "", "required maxlength=120")}<label class="full">File (PDF, JPG or PNG, up to 2 MB)<input type="file" name="file" accept="application/pdf,image/jpeg,image/png" required></label>`,
+    `${sel("kind", "Type", kinds.map((k) => [k, DOC_KIND[k]]))}${input("name", "Name", "", "required maxlength=120")}<label class="full">File (PDF, JPG or PNG, up to 2 MB)<input type="file" name="file" accept="application/pdf,image/jpeg,image/png" required></label>`,
     async (b) => {
       const file = document.querySelector("dialog input[type=file]").files[0];
       if (!file) throw new Error("Choose a file.");
@@ -95,13 +138,15 @@ function uploadDialog(userId) {
 // ---- bulk upload: many files, each matched to one employee by the code or PAN in its name ----------
 const BULK_DOC_KINDS = { hr_document: "HR document (letter, certificate…)", esi_card: "ESI card", offer_letter: "Offer / appointment letter" };
 function bulkDocsHtml() {
-  return `<div class="card" id="bulk-docs"><div class="card-head"><div><h2>Upload documents for many employees</h2><p class="muted">Choose all the files at once. Each file goes to one employee, found by the <strong>employee code</strong> in its name (for example <code>LIFC0101.pdf</code>, <code>LIFC0101_ESI.pdf</code> or <code>Ravi LIFC0101 increment.pdf</code>) , the PAN, or the ESI number (ESIC certificates can be uploaded as downloaded, e.g. <code>1234567890.pdf</code>). You check the list before anything is saved. Each employee sees only their own file, under Documents and HR documents in the app.</p></div></div>
-  <form id="bulk-form" class="form-grid"><label>Type<select name="kind">${Object.entries(BULK_DOC_KINDS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select></label>${input("title", "Title shown to employees (optional)", "", 'maxlength=120 placeholder="e.g. Increment letter 2026 (else the file name)"')}<label class="full">Files (PDF, JPG or PNG, up to 2 MB each)<input type="file" name="files" multiple accept="application/pdf,image/jpeg,image/png" required></label><label class="check full"><input type="checkbox" name="notify" checked> Tell each employee on the app when their file is added</label><div class="actions full"><button type="submit">Match files to employees</button></div></form><div id="bulk-review"></div></div>`;
+  return `<div class="card" id="bulk-docs"><div class="card-head"><div><h2>Upload documents for many employees</h2><p class="muted"><strong>Standard format:</strong> name each file <code>EMPLOYEECODE_TYPE.pdf</code> (for example <code>LIFC0101_PAN.pdf</code>, <code>LIFC0101_TRANSFER.pdf</code>) and both the employee and the folder are filled in for you. Choose all the files at once. Each file goes to one employee, found by the <strong>employee code</strong> in its name (for example <code>LIFC0101.pdf</code>, <code>LIFC0101_ESI.pdf</code> or <code>Ravi LIFC0101 increment.pdf</code>) , the PAN, or the ESI number (ESIC certificates can be uploaded as downloaded, e.g. <code>1234567890.pdf</code>). You check the list before anything is saved. Each employee sees only their own file, under Documents and HR documents in the app.</p></div><div class="actions"><button type="button" class="secondary" id="name-guide">File name format</button><button type="button" class="ghost" id="name-guide-csv">Download format (Excel)</button></div></div>
+  <form id="bulk-form" class="form-grid"><label>Type, when the file name has none<select name="kind">${Object.entries(BULK_DOC_KINDS).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}${Object.entries(DOC_KIND).filter(([k]) => !BULK_DOC_KINDS[k]).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select></label>${input("title", "Title shown to employees (optional)", "", 'maxlength=120 placeholder="e.g. Increment letter 2026 (else the file name)"')}<label class="full">Files (PDF, JPG or PNG, up to 2 MB each)<input type="file" name="files" multiple accept="application/pdf,image/jpeg,image/png" required></label><label class="check full"><input type="checkbox" name="notify" checked> Tell each employee on the app when HR gives them a letter, ESI card or transfer order</label><div class="actions full"><button type="submit">Match files to employees</button></div></form><div id="bulk-review"></div></div>`;
 }
 function bulkDocsWire() {
   const form = document.querySelector("#bulk-form");
   if (!form) return;
   const box = document.querySelector("#bulk-review");
+  document.querySelector("#name-guide").onclick = () => viewDialog("File name format for bulk upload", nameGuideHtml());
+  document.querySelector("#name-guide-csv").onclick = downloadNameGuide;
   form.onsubmit = (e) => {
     e.preventDefault();
     busy(e.submitter, async () => {
@@ -111,10 +156,11 @@ function bulkDocsWire() {
       const opts = (sel) => `<option value="">— Choose the employee —</option>${people.map((p) => `<option value="${p.id}" ${p.id === sel ? "selected" : ""}>${esc(p.name)}${p.employee_code ? ` (${esc(p.employee_code)})` : ""}</option>`).join("")}`;
       const rows = files.map((f, i) => ({ f, m: matches[i] }));
       const unmatched = rows.filter((r) => !r.m.user).length;
-      box.innerHTML = `<h3>Check before uploading</h3><p class="muted">${rows.length - unmatched} of ${rows.length} matched automatically.${unmatched ? ` Choose the employee for the ${unmatched} marked in red, or leave them out.` : ""}</p><div class="table-wrap"><table><thead><tr><th>File</th><th>Employee</th><th>Status</th></tr></thead><tbody>${rows
+      const kindOpts = (k) => Object.entries(DOC_KIND).map(([v, l]) => `<option value="${v}" ${v === k ? "selected" : ""}>${esc(l)}</option>`).join("");
+      box.innerHTML = `<h3>Check before uploading</h3><p class="muted">${rows.length - unmatched} of ${rows.length} matched automatically.${unmatched ? ` Choose the employee for the ${unmatched} marked in red, or leave them out.` : ""} The type comes from the file name where it has one.</p><div class="table-wrap"><table><thead><tr><th>File</th><th>Employee</th><th>Type</th><th>Status</th></tr></thead><tbody>${rows
         .map(
           (r, i) =>
-            `<tr class="${r.m.user ? "" : "bulk-miss"}"><td>${esc(r.f.name)}<small>${Math.ceil(r.f.size / 1024)} KB${r.f.size > 2 * 1024 * 1024 ? " · too large (2 MB limit)" : ""}</small></td><td><select data-bulk-who="${i}" aria-label="Employee for ${esc(r.f.name)}">${opts(r.m.user?.id)}</select>${r.m.by ? `<small>matched by ${{ pan: "PAN", esi: "ESI number", code: "employee code" }[r.m.by]}</small>` : ""}</td><td data-bulk-state="${i}">${r.f.size > 2 * 1024 * 1024 ? '<span class="pill danger">Too large</span>' : r.m.user ? '<span class="pill neutral">Ready</span>' : '<span class="pill danger">No match</span>'}</td></tr>`,
+            `<tr class="${r.m.user ? "" : "bulk-miss"}"><td>${esc(r.f.name)}<small>${Math.ceil(r.f.size / 1024)} KB${r.f.size > 2 * 1024 * 1024 ? " · too large (2 MB limit)" : ""}</small></td><td><select data-bulk-who="${i}" aria-label="Employee for ${esc(r.f.name)}">${opts(r.m.user?.id)}</select>${r.m.by ? `<small>matched by ${{ pan: "PAN", esi: "ESI number", code: "employee code" }[r.m.by]}</small>` : ""}</td><td><select data-bulk-kind="${i}" aria-label="Type for ${esc(r.f.name)}">${kindOpts(r.m.kind || form.kind.value)}</select>${r.m.kind ? "<small>from the file name</small>" : ""}</td><td data-bulk-state="${i}">${r.f.size > 2 * 1024 * 1024 ? '<span class="pill danger">Too large</span>' : r.m.user ? '<span class="pill neutral">Ready</span>' : '<span class="pill danger">No match</span>'}</td></tr>`,
         )
         .join("")}</tbody></table></div><div class="actions spaced"><button id="bulk-go">Upload</button><button class="ghost" id="bulk-cancel">Cancel</button></div>`;
       const count = () => {
@@ -139,7 +185,7 @@ function bulkDocsWire() {
             try {
               const res = await api("/admin/documents/bulk", {
                 user_id: Number(who),
-                kind: form.kind.value,
+                kind: box.querySelector(`[data-bulk-kind="${i}"]`).value,
                 title: form.title.value.trim() || undefined,
                 file_name: r.f.name,
                 mime: r.f.type,
@@ -160,6 +206,77 @@ function bulkDocsWire() {
   };
 }
 
+// One employee's documents in folders, with search, a type filter, view, verify, upload and remove.
+function employeeFileWire() {
+  const q = document.querySelector("#who-q");
+  const list = document.querySelector("#who-list");
+  const box = document.querySelector("#theirs");
+  let found = [];
+  let person = null;
+  let folder = "all";
+  let rows = [];
+  const label = (p) => `${p.employee_code || "—"} · ${p.name}`;
+  const draw = () => {
+    const term = box.querySelector("#doc-q")?.value.trim().toLowerCase() ?? "";
+    const kind = box.querySelector("#doc-kind")?.value ?? "";
+    const shown = rows.filter(
+      (d) => (folder === "all" || d.folder === folder) && (!kind || d.kind === kind) && (!term || `${d.name} ${DOC_KIND[d.kind]}`.toLowerCase().includes(term)),
+    );
+    const count = (f) => rows.filter((d) => f === "all" || d.folder === f).length;
+    box.querySelector("#doc-tabs").innerHTML = [["all", "All"], ...Object.entries(DOC_FOLDERS).map(([k, v]) => [k, v.label])]
+      .map(([k, l]) => `<button type="button" class="${folder === k ? "" : "ghost"}" data-folder="${k}" aria-pressed="${folder === k}">${esc(l)} <small>${count(k)}</small></button>`)
+      .join("");
+    box.querySelector("#doc-list").innerHTML = shown.length
+      ? `<div class="table-wrap"><table><thead><tr><th>Category</th><th>File name</th><th>Type</th><th>Uploaded on</th><th>Status</th><th></th></tr></thead><tbody>${shown
+          .map(
+            (d) =>
+              `<tr><td>${esc(DOC_FOLDERS[d.folder]?.label ?? "")}</td><td>${esc(d.name)}<small>${kb(d.size)}${d.uploaded_by_name ? ` · by ${esc(d.uploaded_by_name)}` : ""}</small></td><td>${esc(DOC_KIND[d.kind] ?? d.kind)}</td><td>${fmtDate(d.created_at.slice(0, 10))}</td><td>${d.verified_at ? `<span class="pill">Verified${d.verified_by_name ? ` by ${esc(d.verified_by_name)}` : ""}</span>` : '<span class="pill neutral">Not verified</span>'}</td><td><button class="secondary" data-open-doc="${d.id}">View</button>${d.verified_at ? "" : ` <button class="ghost" data-verify-doc="${d.id}">Verify</button>`} <button class="ghost" data-del-doc="${d.id}">Delete</button></td></tr>`,
+          )
+          .join("")}</tbody></table></div>`
+      : empty(rows.length ? "Nothing matches" : "No documents yet", rows.length ? "Try another folder, type or search." : "Upload the first document for this employee.");
+    box.querySelectorAll("[data-folder]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          folder = b.dataset.folder;
+          box.querySelector("#doc-kind").innerHTML = kindOptions();
+          draw();
+        }),
+    );
+    wireDocs(box.querySelector("#doc-list"), load);
+  };
+  const kindOptions = () =>
+    `<option value="">All types</option>${(folder === "all" ? Object.keys(DOC_KIND) : DOC_FOLDERS[folder].kinds).map((k) => `<option value="${k}">${esc(DOC_KIND[k])}</option>`).join("")}`;
+  async function load() {
+    rows = await api(`/documents?user_id=${person.id}`);
+    draw();
+  }
+  async function open(p) {
+    person = p;
+    folder = "all";
+    box.innerHTML = `<div class="kv"><span class="muted">Employee ID</span><strong>${esc(p.employee_code || "—")}</strong></div><div class="kv"><span class="muted">Name</span><strong>${esc(p.name)}</strong></div><div class="actions spaced doc-tabs" id="doc-tabs" role="group" aria-label="Folders"></div><div class="form-grid"><label>Search<input id="doc-q" type="search" placeholder="File name or type"></label><label>Type<select id="doc-kind">${kindOptions()}</select></label></div><div class="actions"><button id="add-for">Upload</button></div><div id="doc-list"></div>`;
+    box.querySelector("#doc-q").oninput = draw;
+    box.querySelector("#doc-kind").onchange = draw;
+    box.querySelector("#add-for").onclick = () => uploadDialog(p.id, folder === "all" ? Object.keys(DOC_KIND) : DOC_FOLDERS[folder].kinds);
+    await load();
+  }
+  let timer;
+  q.oninput = () => {
+    clearTimeout(timer);
+    const pick = found.find((p) => label(p) === q.value);
+    if (pick) return void open(pick).catch((e) => notice(e.message, true));
+    timer = setTimeout(async () => {
+      const term = q.value.trim();
+      if (term.length < 2) return;
+      found = (await api(`/admin/employees?limit=20&active=1&q=${encodeURIComponent(term)}`)).items;
+      list.innerHTML = found.map((p) => `<option value="${esc(label(p))}"></option>`).join("");
+      // One match for a full code: open it straight away.
+      if (found.length === 1 && (found[0].employee_code || "").toLowerCase() === term.toLowerCase()) {
+        q.value = label(found[0]);
+        open(found[0]).catch((e) => notice(e.message, true));
+      }
+    }, 250);
+  };
+}
 async function documentsPage(id) {
   const manage = has("employees.write");
   const mine = await api("/documents");
@@ -170,33 +287,20 @@ async function documentsPage(id) {
       "Your identity, address and other documents kept with HR.",
       '<button id="add-doc">Add a document</button>',
     ) +
-    `<div class="card"><h2>My documents</h2><div id="mine">${docTable(mine, { canVerify: false, canDelete: (d) => !d.verified_at && !["esi_card", "hr_document", "form16", "offer_letter"].includes(d.kind) })}</div></div>` +
+    `<div class="card"><h2>My documents</h2><div id="mine">${docTable(mine, { canVerify: false, canDelete: (d) => !d.verified_at && !["esi_card", "hr_document", "form16", "offer_letter", "transfer_letter"].includes(d.kind) })}</div></div>` +
     (manage ? bulkDocsHtml() : "") +
     (manage
-      ? '<div class="card"><h2>Employee documents</h2><div class="actions spaced"><select id="who"></select><button class="secondary" id="load-who">Show</button><button class="ghost" id="missing">Who is missing documents</button></div><div id="theirs"></div></div>'
+      ? '<div class="card" id="emp-docs"><div class="card-head"><div><h2>Employee documents</h2><p class="muted">One employee\'s complete file, in folders: KYC, Personal Documents, PF Document, Transfer, and HR letters & tax.</p></div><div class="actions"><button class="ghost" id="missing">Who is missing documents</button></div></div><div class="form-grid"><label>Find the employee (name or employee ID)<input id="who-q" list="who-list" autocomplete="off" placeholder="Type a name or code, e.g. LIFC0101"></label><datalist id="who-list"></datalist></div><div id="theirs"></div></div>'
       : "");
-  document.querySelector("#add-doc").onclick = () => uploadDialog(undefined);
+  // Employees add their own papers; letters, ESI cards and transfer orders come from HR.
+  document.querySelector("#add-doc").onclick = () =>
+    uploadDialog(undefined, Object.keys(DOC_KIND).filter((k) => manage || !["esi_card", "hr_document", "transfer_letter", "offer_letter", "form16"].includes(k)));
   wireDocs(document.querySelector("#mine"), () => render());
   await lettersCard(id);
   await hrDocumentsCard(id);
   if (!manage) return;
-  const people = (await api("/admin/employees?limit=200&active=1")).items;
   bulkDocsWire();
-  document.querySelector("#who").innerHTML = people
-    .map(
-      (p) =>
-        `<option value="${p.id}">${esc(p.name)} (${esc(p.employee_code || "")})</option>`,
-    )
-    .join("");
-  const show = async () => {
-    const uid = Number(document.querySelector("#who").value);
-    const rows = await api(`/documents?user_id=${uid}`);
-    const box = document.querySelector("#theirs");
-    box.innerHTML = `<div class="actions"><button class="secondary" id="add-for">Add for this person</button></div>${docTable(rows, { canVerify: true, canDelete: () => true })}`;
-    box.querySelector("#add-for").onclick = () => uploadDialog(uid);
-    wireDocs(box, show);
-  };
-  document.querySelector("#load-who").onclick = show;
+  employeeFileWire();
   document.querySelector("#missing").onclick = async () => {
     const rows = await api("/admin/documents/missing");
     viewDialog(
