@@ -519,11 +519,32 @@ export function registerRecruitment(router, app) {
   router.patch(
     "/api/admin/candidates/:id",
     { perm: "recruitment.manage" },
-    async ({ params, companyId, body, send, audit }) => {
+    async ({ params, user, companyId, body, send, audit }) => {
       const c = await owned("candidates", params.id, companyId, "candidate");
       const b = await body();
       const f = await candidateFields(b, companyId, c);
       const extras = candidateExtras(b);
+      // The same person twice in one opening's pipeline would confuse everyone.
+      if (
+        f.email &&
+        ["applied", "screening", "interview", "offer"].includes(c.stage) &&
+        (await db
+          .prepare(
+            "SELECT id FROM candidates WHERE company_id=? AND id<>? AND lower(email)=? AND opening_id IS NOT DISTINCT FROM ? AND stage IN ('applied','screening','interview','offer')",
+          )
+          .get(companyId, c.id, f.email.toLowerCase(), f.opening_id))
+      )
+        throw new HttpError(409, "Another candidate with this email is already in the pipeline for that opening.");
+      // What changed, in plain words, for the candidate's history.
+      const LABEL = {
+        name: "name", email: "email", phone: "phone", source: "source", opening_id: "opening",
+        expected_ctc: "expected pay", notice_days: "notice period", resume_url: "resume link", notes: "notes",
+        skills: "skills", experience_years: "experience", qualification: "qualification", location: "city",
+      };
+      const same = (a, z) => (a ?? "") === (z ?? "") || (a != null && z != null && String(a) === String(z));
+      const changed = Object.entries({ ...f, ...extras })
+        .filter(([k, v]) => LABEL[k] && !same(k === "skills" ? c.skills || "[]" : c[k], v))
+        .map(([k]) => LABEL[k]);
       await db
         .prepare(
           "UPDATE candidates SET name=?,email=?,phone=?,source=?,opening_id=?,expected_ctc=?,notice_days=?,resume_url=?,notes=?,updated_at=? WHERE id=?",
@@ -543,8 +564,9 @@ export function registerRecruitment(router, app) {
         );
       await setColumns(db, "candidates", c.id, extras);
       await rescoreCandidate(db, c.id);
-      await audit("candidate_updated", { id: c.id });
-      return send(200, { ok: true });
+      if (changed.length) await event(c.id, "details_edited", `Changed: ${changed.join(", ")}`, user.id);
+      await audit("candidate_updated", { id: c.id, changed });
+      return send(200, { ok: true, changed });
     },
   );
   // ---- ex-employee check ------------------------------------------------------------------------
