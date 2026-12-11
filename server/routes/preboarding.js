@@ -356,7 +356,8 @@ export function registerPreboarding(router, app) {
         appointment: p.appointment_sent_at
           ? { sent_at: p.appointment_sent_at, accepted_at: p.appointment_accepted_at, letter: (await joinerAppointmentLetter(app, p))?.letter ?? null }
           : null,
-        doc_kinds: KINDS.filter((k) => k !== "offer_letter"),
+        // Joiners upload their own papers; letters and transfer orders come from HR.
+        doc_kinds: KINDS.filter((k) => !["offer_letter", "transfer_letter", "hr_document"].includes(k)),
         credit: await creditInfo(p),
         agreements: (await agreementsFor(db, p.company_id, p.candidate_id)).map(
           (a) => ({
