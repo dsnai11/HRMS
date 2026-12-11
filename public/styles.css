@@ -5563,3 +5563,7 @@ td.rights-cell {
 .cc-typing[hidden] {
   display: none;
 }
+
+/* A note on a document sorted out of a combined PDF that HR should check. */
+.warn-text { display: block; color: #b45309; }
+[data-theme="dark"] .warn-text { color: #fbbf24; }
