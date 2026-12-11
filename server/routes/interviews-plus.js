@@ -291,7 +291,7 @@ export function registerInterviewsPlus(router, app) {
         details,
         ...(link && !cancelled ? [link] : []),
         forPanel && !cancelled
-          ? "Open Approvals in the HR portal for the candidate's CV and suggested questions. A calendar file is attached."
+          ? "Open Interview feedback in the HR portal (Recruitment menu) for the candidate's CV and suggested questions, and give your feedback there after the interview. A calendar file is attached."
           : cancelled
             ? "The attached calendar file removes it from your calendar."
             : "A calendar file is attached.",
@@ -302,7 +302,7 @@ export function registerInterviewsPlus(router, app) {
     ];
     for (const p of staff) {
       if (kind !== "reminder" || p.panel)
-        await app.notify([p.id], { companyId, kind: "interview", title: `${k.notify}: ${c.name}`, body: `${first.round_name} · ${when}`, link: "approvals" });
+        await app.notify([p.id], { companyId, kind: "interview", title: `${k.notify}: ${c.name}`, body: `${first.round_name} · ${when}`, link: "feedback" });
       if (p.email) await app.notify.mail(companyId, p.email, k.subject(c.name), staffBody(p.panel), ics(p.uid, summary));
     }
     if (copy && !staff.some((p) => p.email?.toLowerCase() === copy.toLowerCase()))

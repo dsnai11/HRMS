@@ -340,7 +340,7 @@ export function registerCandidateChat(router, app) {
       .get(chat.id, messageId, chat.staff_read_id);
     if (earlierUnread) return;
     const who = JSON.parse(chat.identity).name;
-    await app.notify([chat.owner_id], { companyId: chat.company_id, kind: "candidate_chat", title: `New message from ${who}`, body: chat.topic, link: "hiring" });
+    await app.notify([chat.owner_id], { companyId: chat.company_id, kind: "candidate_chat", title: `New message from ${who}`, body: chat.topic, link: "rchats" });
     if (chat.staff_mailed_at && clock() - Date.parse(chat.staff_mailed_at) < STAFF_MAIL_GAP) return;
     const owner = await db.prepare("SELECT email,active FROM users WHERE id=?").get(chat.owner_id);
     if (!owner?.email || !owner.active) return;

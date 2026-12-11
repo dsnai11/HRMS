@@ -10,7 +10,7 @@ import {
 } from "../http.js";
 import { requireReasonIfOver } from "../sanctioned-posts.js";
 import { gradeWarning } from "./designation-grades.js";
-import { requireOwned } from "../scope.js";
+import { requireOwned, staffWith } from "../scope.js";
 import { can } from "../rbac.js";
 import { offerLetter } from "../letters.js";
 import { textPdf } from "../text-pdf.js";
@@ -32,6 +32,8 @@ import { storePrivate } from "./payroll-setup.js";
 import { encryptionKey } from "../crypto-store.js";
 import { candidateIdentity, findExEmployees } from "../ex-employee.js";
 
+// Interview recommendations in words, for the recruiter's alert.
+const REC_WORDS = { strong_yes: "strong yes", yes: "yes", no: "no", strong_no: "strong no" };
 const STAGES = [
   "applied",
   "screening",
@@ -272,7 +274,7 @@ export function registerRecruitment(router, app) {
       const status =
         b.status === undefined
           ? row.status
-          : oneOf(b.status, "Status", ["open", "on_hold", "closed"]);
+          : oneOf(b.status, "Status", ["open", "on_hold", "closed", "filled"]);
       // An open job past its closing date is hidden from the careers page and its apply link,
       // so reopening one needs a new closing date (or none). Empty means no closing date.
       const closing = b.closing_date === undefined ? row.closing_date : isoDate(b.closing_date || null, "Closing date");
@@ -285,8 +287,8 @@ export function registerRecruitment(router, app) {
       if (b.closing_date !== undefined) extras.closing_date = closing;
       // Moving the opening or adding positions is checked against sanctioned posts again.
       const moved =
-        f.branch_id !== row.branch_id || f.designation_id !== row.designation_id || f.positions > row.positions || (row.status === "closed" && status !== "closed");
-      if (moved && status !== "closed") {
+        f.branch_id !== row.branch_id || f.designation_id !== row.designation_id || f.positions > row.positions || (["closed", "filled"].includes(row.status) && !["closed", "filled"].includes(status));
+      if (moved && !["closed", "filled"].includes(status)) {
         const overReason = await requireReasonIfOver(
           app,
           companyId,
@@ -311,7 +313,7 @@ export function registerRecruitment(router, app) {
           f.description,
           f.hiring_manager_id,
           status,
-          status === "closed" ? (row.closed_at ?? nowIso()) : null,
+          ["closed", "filled"].includes(status) ? (row.closed_at ?? nowIso()) : null,
           row.id,
         );
       await setColumns(db, "job_openings", row.id, extras);
@@ -330,7 +332,7 @@ export function registerRecruitment(router, app) {
   );
 
   // ---- candidates -------------------------------------------------------------------------
-  const CAND = `SELECT c.*,o.title opening_title,o.min_score opening_min_score FROM candidates c LEFT JOIN job_openings o ON o.id=c.opening_id`;
+  const CAND = `SELECT c.*,o.title opening_title,o.min_score opening_min_score,d.name department_name FROM candidates c LEFT JOIN job_openings o ON o.id=c.opening_id LEFT JOIN departments d ON d.id=o.department_id`;
   router.get(
     "/api/admin/candidates",
     { perm: "recruitment.manage" },
@@ -778,6 +780,20 @@ export function registerRecruitment(router, app) {
         await touch(i.candidate_id);
         await audit("interview_feedback", { id: i.id });
       });
+      // The feedback goes straight to the recruiter of the job (or the recruitment team when
+      // the job has no recruiter), so nobody has to chase the interviewer.
+      const c = await db
+        .prepare("SELECT c.name,o.recruiter_id,o.title FROM candidates c LEFT JOIN job_openings o ON o.id=c.opening_id WHERE c.id=?")
+        .get(i.candidate_id);
+      const to = c.recruiter_id ? [c.recruiter_id] : (await staffWith(db, user.company_id, ["recruitment.manage"])).map((r) => r.id);
+      await app.notify(to.filter((x) => x !== user.id), {
+        companyId: user.company_id,
+        kind: "hiring",
+        title: `Interview feedback: ${c.name} (${i.round_name})`,
+        body: `${user.name}: ${REC_WORDS[rec]}, ${rating}/5${c.title ? ` · ${c.title}` : ""}`,
+        link: "rcandidates",
+        email: true,
+      });
       return send(200, { ok: true });
     },
   );
@@ -1192,6 +1208,48 @@ export function registerRecruitment(router, app) {
         stages: Object.fromEntries(stages.map((s) => [s.stage, s.n])),
         open_openings: open.n,
         open_positions: open.p,
+      });
+    },
+  );
+
+  // Recruiter dashboard: application counts by result, filtered by job, department, job status
+  // and the date the application came in.
+  router.get(
+    "/api/admin/recruitment/dashboard",
+    { perm: "recruitment.manage" },
+    async ({ companyId, query, send }) => {
+      const where = ["o.company_id=?"],
+        params = [companyId];
+      if (query.get("opening_id")) (where.push("o.id=?"), params.push(integer(Number(query.get("opening_id")))));
+      if (query.get("department_id")) (where.push("o.department_id=?"), params.push(integer(Number(query.get("department_id")))));
+      if (query.get("status")) (where.push("o.status=?"), params.push(oneOf(query.get("status"), "Job status", ["open", "on_hold", "closed", "filled"])));
+      const from = query.get("from") ? isoDate(query.get("from"), "From") : null;
+      const to = query.get("to") ? isoDate(query.get("to"), "To") : null;
+      const dated = [from && "c.created_at>=?", to && "c.created_at<?"].filter(Boolean).join(" AND ");
+      const dateParams = [from, to && addDays(to, 1)].filter(Boolean);
+      const count = (stages) =>
+        `(SELECT COUNT(*) FROM candidates c WHERE c.opening_id=o.id${stages ? ` AND c.stage IN (${stages.map((x) => `'${x}'`).join(",")})` : ""}${dated ? ` AND ${dated}` : ""})`;
+      const rows = await db
+        .prepare(
+          `SELECT o.id,o.title,o.status,o.positions,d.name department_name,b.name branch_name,
+             ${count(null)} applications,${count(["applied", "screening"])} under_review,${count(["interview"])} shortlisted,
+             ${count(["rejected", "withdrawn"])} rejected,${count(["offer", "hired"])} selected,${count(["hired"])} hired
+           FROM job_openings o LEFT JOIN departments d ON d.id=o.department_id LEFT JOIN branches b ON b.id=o.branch_id
+           WHERE ${where.join(" AND ")} ORDER BY (o.status='open') DESC,o.id DESC LIMIT 500`,
+        )
+        .all(...Array(6).fill(dateParams).flat(), ...params);
+      const sum = (k) => rows.reduce((n, r) => n + Number(r[k] || 0), 0);
+      return send(200, {
+        totals: {
+          applications: sum("applications"),
+          under_review: sum("under_review"),
+          shortlisted: sum("shortlisted"),
+          rejected: sum("rejected"),
+          selected: sum("selected"),
+          openings: rows.length,
+          positions: sum("positions"),
+        },
+        openings: rows,
       });
     },
   );

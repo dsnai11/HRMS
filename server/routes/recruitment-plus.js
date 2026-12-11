@@ -350,7 +350,7 @@ export function registerRecruitmentPlus(router, app) {
         kind: "hiring",
         title: `Job requisition to approve: ${title}`,
         body: `Raised by ${user.name}.`,
-        link: "hiring",
+        link: "jobs",
         email: true,
       });
     return send(201, {
@@ -762,7 +762,7 @@ export function registerRecruitmentPlus(router, app) {
         kind: "hiring",
         title: `New application: ${name} for ${job.title}`,
         body: cand.match_score != null ? `ATS score ${cand.match_score}%` : null,
-        link: "hiring",
+        link: "rcandidates",
       });
       // The hiring manager and department head see it too, under Requisitions & applicants.
       const team = (await openingTeam(db, job.id)).filter((u) => !screen.failed.length);

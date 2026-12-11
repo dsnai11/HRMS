@@ -33,7 +33,7 @@ async function hrDashboardPage(id) {
     tile("Working now", stats.active, "Open shifts right now", pageIf("attendance.read", "attendance")),
     ins && tile("On leave today", ins.attendance.on_leave_today, "Approved leave", pageIf("leave.read", "leaveadmin")),
     ins && tile("Leave waiting", ins.leave.pending, "Requests to approve", "approvals"),
-    ins && tile("Open positions", ins.recruitment.open_positions, "Across open jobs", pageIf("recruitment.manage", "hiring")),
+    ins && tile("Open positions", ins.recruitment.open_positions, "Across open jobs", pageIf("recruitment.manage", "jobs")),
     ins && tile("Helpdesk open", ins.helpdesk.open, "Open or in progress", "helpdesk"),
     ins && tile("Serving notice", ins.movement.in_notice, "Exits accepted", pageIf("exit.manage", "hiring")),
   ].filter(Boolean);
@@ -45,7 +45,7 @@ async function hrDashboardPage(id) {
     ins?.helpdesk.open && [`${plural(ins.helpdesk.open, "helpdesk ticket")} open`, "helpdesk"],
     ins && headcount && present < headcount * 0.5 && hour >= 11 && [`Only ${rate}% of people have punched in today`, pageIf("attendance.read", "attendance")],
     ins?.movement.in_notice && [`${plural(ins.movement.in_notice, "person")} serving notice: plan clearance and settlement`, pageIf("exit.manage", "hiring")],
-    ins?.recruitment.open_positions && [`${plural(ins.recruitment.open_positions, "open position")} to fill`, pageIf("recruitment.manage", "hiring")],
+    ins?.recruitment.open_positions && [`${plural(ins.recruitment.open_positions, "open position")} to fill`, pageIf("recruitment.manage", "jobs")],
   ].filter(Boolean);
 
   const c = ins?.celebrations;
