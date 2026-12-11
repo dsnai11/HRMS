@@ -40,6 +40,7 @@ import { registerHome } from "./routes/home.js";
 import { scheduleApprovalReminders } from "./approval-chain.js";
 import { scheduleTicketEscalation } from "./ticket-escalation.js";
 import { scheduleNoPunchMails } from "./no-punch-mail.js";
+import { scheduleOnboardingJourney } from "./onboarding-journey.js";
 import { registerFeedbackRounds } from "./routes/feedback-rounds.js";
 import { registerForm16 } from "./routes/form16.js";
 import { registerBulkDocuments } from "./routes/bulk-documents.js";
@@ -184,6 +185,7 @@ const STATIC = {
   "/favicon.ico": ["brand/favicon.png", "image/png"],
 };
 
+const APPOINTMENT_OPEN = new Set(["/api/my-appointment/accept", "/api/punch", "/api/logout", "/api/password", "/api/2fa/setup", "/api/2fa/enable", "/api/push/register", "/api/push/unregister"]);
 const TWO_FACTOR_SETUP = new Set(["/api/me", "/api/2fa", "/api/2fa/setup", "/api/2fa/enable", "/api/logout", "/api/password"]);
 
 // The employee an activity-log entry is about, when the entry names one.
@@ -499,6 +501,19 @@ export function createApp({
             "Your company requires two-factor login for HR and admin accounts. Turn it on to continue.",
             "totp_setup_required",
           );
+        // First day: a new joiner accepts the appointment letter before doing anything else.
+        // Reading, punching attendance, signing out and changing the password still work.
+        if (
+          c.user.appointment_required &&
+          !c.user.appointment_accepted_at &&
+          method !== "GET" &&
+          !APPOINTMENT_OPEN.has(path)
+        )
+          throw new HttpError(
+            403,
+            "Please read and accept your appointment letter first (sign in to the HR portal on a computer or phone browser).",
+            "appointment_pending",
+          );
         c.companyId = await companyScope(c.user, req);
         if (route.options.perm && !can(c.user, route.options.perm))
           throw new HttpError(
@@ -614,6 +629,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.env.RELAY_TO) 
   scheduleTicketEscalation(app);
   scheduleFnfMails(app);
   scheduleNoPunchMails(app);
+  scheduleOnboardingJourney(app);
   // Interview reminders with the meeting link, about an hour before (checked every 5 minutes).
   setInterval(() => app.sendInterviewReminders?.().catch((e) => console.error("Interview reminders:", e.message)), 5 * 60000).unref();
   keepWarm(process.env.KEEP_WARM_URL);

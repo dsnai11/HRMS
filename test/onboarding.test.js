@@ -279,6 +279,15 @@ test("pre-boarding: accept online, submit details, HR verifies, hire copies ever
   assert.match((await join("/submit", {})).data.error, /photograph/);
   const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("png")]).toString("base64");
   assert.equal((await join("/documents", { kind: "photo", name: "photo", mime: "image/png", data: PNG })).status, 201);
+  // The relatives declaration and the experience question are mandatory too.
+  const undeclared = await join("/submit", {});
+  assert.match(undeclared.data.error, /relative works in the company/);
+  assert.match(undeclared.data.error, /work experience/);
+  assert.equal((await join("/form", { relatives_declared: "yes", relatives: [], has_experience: "yes", employment: [] }, "PUT")).status, 200);
+  const halfway = await join("/submit", {});
+  assert.match(halfway.data.error, /relative's name and relation/);
+  assert.match(halfway.data.error, /previous employment/);
+  assert.equal((await join("/form", { relatives_declared: "no", has_experience: "no" }, "PUT")).status, 200);
   assert.equal((await join("/submit", {})).status, 200);
   // Locked after submission.
   assert.equal((await join("/form", { address: "x" }, "PUT")).status, 409);
@@ -463,4 +472,111 @@ test("an expired or declined pre-boarding link is closed", async (t) => {
     hr,
   );
   assert.equal(again.status, 201);
+});
+
+test("onboarding journey: completion %, appointment letter to accept, welcome mail with contacts on the joining day", async (t) => {
+  const { sendDueAppointmentLetters, sendJoiningDayWelcomes } = await import("../server/onboarding-journey.js");
+  const realFetch = globalThis.fetch;
+  const mails = [];
+  const saved = { ...process.env };
+  Object.assign(process.env, { RESEND_API_KEY: "test-key", MAIL_FROM: "HR <hr@example.test>", APP_URL: "https://hr.example.test", MAIL_PER_SECOND: "100" });
+  delete process.env.DATA_ENCRYPTION_KEY;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes("api.resend.com")) {
+      mails.push(JSON.parse(init.body));
+      return new Response("{}", { status: 200 });
+    }
+    return realFetch(url, init);
+  };
+  t.after(() => {
+    globalThis.fetch = realFetch;
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  });
+  const w = await world(t);
+  const { call, people, db, app, setNow } = w;
+  const hr = people.hr.token;
+  const settle = async () => {
+    for (let i = 0; i < 150 && (await db.prepare("SELECT 1 x FROM email_outbox WHERE status IN ('queued','pending') LIMIT 1").get()); i++)
+      await new Promise((r) => setTimeout(r, 20));
+  };
+  const mailTo = (to, subject) => mails.filter((m) => [m.to].flat().includes(to) && m.subject.includes(subject));
+
+  const cid = (await call("/admin/candidates", { name: "Meera Shah", email: "meera.personal@example.test", phone: "9876500011" }, hr)).data.id;
+  const offer = (await call(`/admin/candidates/${cid}/offers`, { designation: "Credit Officer", monthly_gross: 30000, joining_date: "2026-11-12", probation_months: 6 }, hr)).data;
+  // Sending the offer issues the onboarding journey link the same day.
+  const sent = await call(`/admin/offers/${offer.id}/status`, { status: "sent" }, hr);
+  const token = new URL(sent.data.link, "http://x").searchParams.get("t");
+  const join = (p, body, method) => call(`/join/${token}${p}`, body, undefined, method);
+  const joiner = async () => (await call("/admin/onboarding/joiners", undefined, hr)).data.pending.find((r) => r.candidate_id === cid);
+  let row = await joiner();
+  assert.equal(row.percent, 0);
+  assert.ok(row.missing.includes("Accept the offer"));
+  assert.ok(row.missing.includes("Relatives in the company"));
+  assert.ok(row.missing.includes("Photograph for the ID card"));
+
+  assert.equal((await join("/accept", { full_name: "Meera Shah" })).status, 200);
+  assert.equal(
+    (await join("/form", { date_of_birth: "1998-02-01", gender: "female", phone: "9876500011", address: "Jaipur", emergency_name: "Raj Shah", emergency_phone: "9876500012", relatives_declared: "yes", relatives: [{ name: "Anil Shah", relation: "Uncle", employee_code: "E0042", department: "Collections" }], has_experience: "no", employment: [{ employer: "Ignored Ltd" }] }, "PUT")).status,
+    200,
+  );
+  const PDFb = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\n").toString("base64");
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("png")]).toString("base64");
+  await join("/documents", { kind: "id_proof", name: "aadhaar", mime: "application/pdf", data: PDFb });
+  await join("/documents", { kind: "address_proof", name: "bill", mime: "application/pdf", data: PDFb });
+  row = await joiner();
+  assert.deepEqual(row.missing, ["Photograph for the ID card", "Submit to HR"]);
+  assert.equal(row.percent, 75);
+  await join("/documents", { kind: "photo", name: "ID card photo", mime: "image/png", data: PNG });
+  assert.equal((await join("/submit", {})).status, 200);
+  row = await joiner();
+  assert.equal(row.percent, 100);
+  const pre = (await call(`/admin/candidates/${cid}/preboarding`, undefined, hr)).data;
+  assert.equal(pre.form.relatives[0].name, "Anil Shah");
+  assert.equal(pre.form.has_experience, "no");
+
+  // Contacts for the welcome mail; the appointment letter goes 3 days before joining.
+  assert.equal((await call("/admin/onboarding/spocs", { area: "IT", name: "Ravi Kumar", phone: "9876500001", email: "it@example.test" }, hr)).status, 201);
+  assert.equal((await call("/admin/onboarding/spocs", { area: "Payroll", name: "Sunita Rao" }, hr)).status, 201);
+  assert.equal(await sendDueAppointmentLetters(app), 0, "7 days before: not yet");
+  setNow("2026-11-09T10:00:00+05:30");
+  assert.equal(await sendDueAppointmentLetters(app), 1);
+  assert.equal(await sendDueAppointmentLetters(app), 0, "only once");
+  await settle();
+  const apptMail = mailTo("meera.personal@example.test", "appointment letter");
+  assert.equal(apptMail.length, 1);
+  assert.equal(apptMail[0].attachments[0].filename, "Appointment-letter.pdf");
+  const newToken = apptMail[0].text.match(/join\.html\?t=([A-Za-z0-9_-]+)/)[1];
+  assert.equal((await join("")).status, 404, "the new link replaces the old one");
+  const join2 = (p, body, method) => call(`/join/${newToken}${p}`, body, undefined, method);
+  const view = (await join2("")).data;
+  assert.match(view.appointment.letter.paragraphs.join(" "), /employee code will be given to you on your first day/);
+  row = await joiner();
+  assert.equal(row.percent, 89, "accepting the appointment letter is now a step");
+  assert.equal(row.appointment_sent, true);
+  assert.equal((await join2("/appointment/accept", { full_name: "Somebody" })).status, 400);
+  assert.equal((await join2("/appointment/accept", { full_name: "meera  shah" })).status, 200);
+  row = await joiner();
+  assert.equal(row.percent, 100);
+  assert.equal(row.appointment_accepted, true);
+
+  // Hired: accepted before joining, so no first-day block; the welcome waits for the joining day.
+  const hired = await call(`/admin/candidates/${cid}/hire`, { email: "meera@alpha.example.test", password: PW, manager_id: people.mgr.id }, hr);
+  assert.equal(hired.status, 201, JSON.stringify(hired.data));
+  await db.prepare("UPDATE users SET must_change_password=0 WHERE id=?").run(hired.data.user_id);
+  const meera = await w.signIn("meera@alpha.example.test");
+  assert.equal((await call("/me", undefined, meera)).data.appointment_pending, false);
+  setNow("2026-11-11T10:00:00+05:30");
+  assert.equal(await sendJoiningDayWelcomes(app), 0, "the day before");
+  setNow("2026-11-12T08:00:00+05:30");
+  assert.equal(await sendJoiningDayWelcomes(app), 0, "before 9 am");
+  setNow("2026-11-12T09:30:00+05:30");
+  assert.equal(await sendJoiningDayWelcomes(app), 1);
+  assert.equal(await sendJoiningDayWelcomes(app), 0, "only once");
+  await settle();
+  const welcome = [...mailTo("meera.personal@example.test", "Welcome to Alpha Ltd, Meera Shah"), ...mailTo("meera@alpha.example.test", "Welcome to Alpha Ltd, Meera Shah")];
+  assert.equal(welcome.length, 2, "personal and work email");
+  assert.match(welcome[0].text, /IT: Ravi Kumar, 9876500001, it@example\.test/);
+  assert.match(welcome[0].text, /Payroll: Sunita Rao/);
+  assert.match(welcome[0].text, /Reporting manager: MGR/);
 });

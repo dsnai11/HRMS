@@ -313,7 +313,7 @@ test("requisitions, careers page, skill match, tracker, templates, offer breakup
   const tpls = (await call("/admin/recruitment/templates", undefined, hr)).data;
   assert.deepEqual(
     tpls.map((x) => x.key),
-    ["acknowledgement", "interview_call", "interview_update", "interview_cancelled", "interview_reminder", "rejection", "welcome", "screening_test", "test_booked", "test_reminder", "offer_sent", "chat_invite", "chat_approach", "chat_message"],
+    ["acknowledgement", "interview_call", "interview_update", "interview_cancelled", "interview_reminder", "rejection", "welcome", "appointment_letter", "joining_welcome", "screening_test", "test_booked", "test_reminder", "offer_sent", "chat_invite", "chat_approach", "chat_message"],
   );
   assert.equal(
     (

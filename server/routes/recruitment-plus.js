@@ -71,6 +71,16 @@ export const DEFAULT_TEMPLATES = {
     subject: "Welcome to {{company}}",
     body: "Dear {{name}},\n\nWelcome to {{company}}. We are delighted to have you join us on {{joining_date}}.\n\nYour login for the HR portal:\nAddress: {{login_url}}\nEmail: {{email}}\nTemporary password: {{password}}\nYou will be asked to choose a new password the first time you sign in.\n\nReporting manager: {{manager}} ({{manager_email}})\nOnboarding buddy: {{buddy}}\nWorkstation: {{workstation}}\n\nWe look forward to seeing you.\n\n{{company}}",
   },
+  appointment_letter: {
+    label: "Appointment letter (before joining)",
+    subject: "Your appointment letter from {{company}}",
+    body: "Dear {{name}},\n\nWe look forward to welcoming you as {{position}} on {{joining_date}}. Your appointment letter is attached.\n\nPlease read it and accept it here before your first day:\n{{link}}\n\nThis link replaces any earlier link from us and is meant only for you. On your first day you can continue only after accepting the letter.\n\n{{company}}",
+  },
+  joining_welcome: {
+    label: "Welcome on the joining day",
+    subject: "Welcome to {{company}}, {{name}}",
+    body: "Dear {{name}},\n\nA very warm welcome to {{company}}! Today is your first day with us and we are delighted to have you on the team.\n\nYour HR portal: {{login_url}} (sign in with {{login_email}})\nReporting manager: {{manager}} {{manager_email}}\nOnboarding buddy: {{buddy}}\n\nWho to contact for help:\n{{spocs}}\n\nWe wish you a great start.\n\n{{company}}",
+  },
   screening_test: {
     label: "Online screening test",
     subject: "Next step for {{position}}: a short online test",
@@ -264,7 +274,8 @@ export async function candidateMail(
         { outsider: true },
       )
     : false;
-  await db
+  // A hired joiner's welcome may have no candidate record (added straight as an employee).
+  if (candidate.id) await db
     .prepare(
       "INSERT INTO candidate_events(candidate_id,kind,detail,actor_id,created_at) VALUES(?,?,?,?,?)",
     )
