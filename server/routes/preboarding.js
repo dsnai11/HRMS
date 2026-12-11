@@ -22,9 +22,13 @@ import { cleanPrivate } from "./payroll-setup.js";
 import { DEFAULT_CONSENT } from "../credit.js";
 import { loadCreditSettings } from "./credit.js";
 import { agreementsFor } from "./onboarding-plus.js";
+import { sortBundle, pageRange } from "../doc-sort.js";
 
 const LINK_DAYS = 30;
 const MAX_DOCS = 12;
+// One PDF with all the documents, sorted by the server (see doc-sort.js).
+const MAX_BUNDLE_BYTES = 20 * 1024 * 1024;
+const MAX_BUNDLES = 5;
 const EDITABLE = ["invited", "in_progress", "changes_requested"];
 const GENDERS = ["male", "female", "other"];
 const SENSITIVE = ["pan", "uan", "esi_ip", "bank_account"];
@@ -193,9 +197,93 @@ export function registerPreboarding(router, app) {
   const docsOf = (id) =>
     db
       .prepare(
-        "SELECT id,kind,name,mime,size,verified,created_at FROM preboarding_documents WHERE preboarding_id=? ORDER BY id",
+        "SELECT id,kind,name,mime,size,verified,created_at,bundle_id,pages,sorted_by,sort_note FROM preboarding_documents WHERE preboarding_id=? ORDER BY id",
       )
       .all(id);
+  const bundlesOf = async (id) => {
+    const list = await db
+      .prepare("SELECT id,name,size,pages,status,error,created_at,finished_at FROM preboarding_bundles WHERE preboarding_id=? ORDER BY id")
+      .all(id);
+    // A server restart stops a sort half way: start it again.
+    for (const b of list) if (b.status === "sorting" && !sorting.has(b.id)) queueSort(b.id);
+    return list;
+  };
+  // ---- sorting a combined PDF, one at a time (OCR is heavy), in the background ----
+  const sorting = new Set();
+  let sortChain = Promise.resolve();
+  function queueSort(bundleId) {
+    if (sorting.has(bundleId)) return sortChain;
+    sorting.add(bundleId);
+    sortChain = sortChain
+      .then(() => runSort(bundleId))
+      .catch((e) => console.error("Sorting joining PDF:", e.message))
+      .finally(() => sorting.delete(bundleId));
+    return sortChain;
+  }
+  app.sortJoiningBundle = queueSort;
+  async function runSort(bundleId) {
+    const b = await db.prepare("SELECT * FROM preboarding_bundles WHERE id=?").get(bundleId);
+    if (!b || b.status !== "sorting") return;
+    const p = await db.prepare("SELECT * FROM preboarding WHERE id=?").get(b.preboarding_id);
+    let result;
+    try {
+      result = await sortBundle(await app.blobs.bytes(b.data));
+    } catch (e) {
+      const msg = /encrypt/i.test(e.message)
+        ? "The PDF is password-protected. Save it without a password and upload it again."
+        : /pages/.test(e.message)
+          ? e.message
+          : "The PDF could not be read. Upload the documents one by one instead.";
+      await db.prepare("UPDATE preboarding_bundles SET status='failed',error=?,finished_at=? WHERE id=?").run(msg, nowIso(), b.id);
+      return;
+    }
+    await transaction(async () => {
+      const put = async (doc, kind, name, note) =>
+        db
+          .prepare(
+            "INSERT INTO preboarding_documents(preboarding_id,kind,name,mime,size,data,created_at,bundle_id,pages,sorted_by,sort_note) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+          )
+          .run(p.id, kind, name, "application/pdf", doc.bytes.length, await app.blobs.put(doc.bytes.toString("base64"), "joining"), nowIso(), b.id, pageRange(doc.pages), "auto", note);
+      for (const doc of result.documents) {
+        const note = !doc.key
+          ? "Not recognised: choose the right type"
+          : doc.guessed.length
+            ? `Page ${pageRange(doc.guessed)} had no readable text and was added as the next page: check it`
+            : null;
+        await put(doc, doc.kind, doc.label, note);
+      }
+      // Aadhaar is also the usual address proof: file a copy there if nothing else was given.
+      const aadhaar = result.documents.find((d) => d.key === "aadhaar");
+      const hasAddress = (await db.prepare("SELECT 1 x FROM preboarding_documents WHERE preboarding_id=? AND kind='address_proof'").get(p.id));
+      if (aadhaar && !hasAddress) await put(aadhaar, "address_proof", "Aadhaar card (address proof)", null);
+      await db.prepare("UPDATE preboarding_bundles SET status='done',pages=?,finished_at=? WHERE id=?").run(result.pages, nowIso(), b.id);
+      const known = result.documents.filter((d) => d.key).length;
+      const unknown = result.documents.length - known;
+      await db
+        .prepare("INSERT INTO candidate_events(candidate_id,kind,detail,actor_id,created_at) VALUES(?,?,?,?,?)")
+        .run(p.candidate_id, "documents_sorted", `${b.name}: ${result.pages} pages sorted into ${known} documents${unknown ? `, ${unknown} not recognised` : ""}`, b.uploaded_by, nowIso());
+    });
+  }
+  // Checks an uploaded combined PDF and stores it for sorting.
+  async function addBundle(p, b, uploadedBy) {
+    if (b.mime !== "application/pdf") throw new HttpError(400, "Upload the combined documents as one PDF.");
+    const data = string(b.data, "File", 28_000_000);
+    if (!/^[A-Za-z0-9+/=]+$/.test(data)) throw new HttpError(400, "The file is not valid.");
+    const bytes = Buffer.from(data, "base64");
+    if (bytes.length > MAX_BUNDLE_BYTES) throw new HttpError(413, "The PDF can be up to 20 MB.");
+    if (bytes.subarray(0, 4).toString("latin1") !== "%PDF") throw new HttpError(400, "The file is not a PDF.");
+    if (Number((await db.prepare("SELECT COUNT(*) n FROM preboarding_bundles WHERE preboarding_id=?").get(p.id)).n) >= MAX_BUNDLES)
+      throw new HttpError(409, `Up to ${MAX_BUNDLES} combined PDFs can be uploaded. Upload any others one by one.`);
+    const id = Number(
+      (
+        await db
+          .prepare("INSERT INTO preboarding_bundles(preboarding_id,name,size,data,uploaded_by,created_at) VALUES(?,?,?,?,?,?)")
+          .run(p.id, string(b.name || "documents", "Name", 120).replace(/[\\/\r\n"]/g, "_"), bytes.length, await app.blobs.put(data, "joining"), uploadedBy, nowIso())
+      ).lastInsertRowid,
+    );
+    queueSort(id);
+    return id;
+  }
   const markProgress = (p) =>
     p.status === "invited"
       ? db
@@ -240,6 +328,7 @@ export function registerPreboarding(router, app) {
         form: JSON.parse(p.form),
         sensitive: maskedSensitive(p),
         documents: await docsOf(p.id),
+        bundles: await bundlesOf(p.id),
         doc_kinds: KINDS.filter((k) => k !== "offer_letter"),
         credit: await creditInfo(p),
         agreements: (await agreementsFor(db, p.company_id, p.candidate_id)).map(
@@ -451,7 +540,7 @@ export function registerPreboarding(router, app) {
         (
           await db
             .prepare(
-              "SELECT COUNT(*) n FROM preboarding_documents WHERE preboarding_id=?",
+              "SELECT COUNT(*) n FROM preboarding_documents WHERE preboarding_id=? AND bundle_id IS NULL",
             )
             .get(p.id)
         ).n >= MAX_DOCS
@@ -477,6 +566,19 @@ export function registerPreboarding(router, app) {
             )
         ).lastInsertRowid,
       );
+      await markProgress(p);
+      return send(201, { id });
+    },
+  );
+  router.post(
+    "/api/join/:token/bundle",
+    { public: true },
+    async ({ req, params, body, send }) => {
+      openRate(req);
+      const { p } = await byToken(params.token);
+      if (!EDITABLE.includes(p.status))
+        throw new HttpError(409, "Your details are with HR. Please wait for their reply.");
+      const id = await addBundle(p, await body(28_000_000), null);
       await markProgress(p);
       return send(201, { id });
     },
@@ -653,6 +755,7 @@ export function registerPreboarding(router, app) {
         form: JSON.parse(p.form),
         sensitive: maskedSensitive(p),
         documents: await docsOf(p.id),
+        bundles: await bundlesOf(p.id),
       });
     },
   );
@@ -681,6 +784,58 @@ export function registerPreboarding(router, app) {
       res.end(await app.blobs.bytes(d.data));
     },
   );
+  // HR has the joiner's documents as one PDF (often by email): the server sorts it the same way.
+  router.post(
+    "/api/admin/candidates/:id/preboarding/bundle",
+    { perm: "recruitment.manage" },
+    async ({ user, params, companyId, body, send, audit }) => {
+      const c = await requireOwned(db, "candidates", integer(Number(params.id)), companyId, "candidate");
+      if (c.stage === "hired") throw new HttpError(409, "This candidate has already joined.");
+      // No joining-portal record yet: make one without emailing anything.
+      if (!(await db.prepare("SELECT id FROM preboarding WHERE candidate_id=?").get(c.id)))
+        await createInvite(app, user.id, companyId, c);
+      const p = await db.prepare("SELECT * FROM preboarding WHERE candidate_id=?").get(c.id);
+      const id = await addBundle(p, await body(28_000_000), user.id);
+      await audit("preboarding_bundle_uploaded", { candidateId: c.id, bundleId: id });
+      return send(201, { id });
+    },
+  );
+  router.get(
+    "/api/admin/preboarding/bundles/:id/file",
+    { perm: "recruitment.manage" },
+    async ({ params, companyId, res, headers, audit }) => {
+      const b = await db
+        .prepare("SELECT b.*,p.company_id FROM preboarding_bundles b JOIN preboarding p ON p.id=b.preboarding_id WHERE b.id=?")
+        .get(integer(Number(params.id)));
+      if (!b || b.company_id !== companyId) throw new HttpError(404, "File not found.");
+      await audit("preboarding_bundle_viewed", { id: b.id });
+      res.writeHead(200, {
+        ...headers,
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `inline; filename="${b.name}.pdf"`,
+        "Cache-Control": "private, no-store",
+      });
+      res.end(await app.blobs.bytes(b.data));
+    },
+  );
+  // HR corrects a sorted file: another type, or a clearer name.
+  router.patch(
+    "/api/admin/preboarding/documents/:id",
+    { perm: "recruitment.manage" },
+    async ({ params, companyId, body, send, audit }) => {
+      const d = await ownedDoc(params.id, companyId);
+      const b = await body();
+      const kind = b.kind === undefined ? d.kind : oneOf(b.kind, "Type", KINDS.filter((k) => k !== "offer_letter"));
+      const name = b.name === undefined ? d.name : string(b.name, "Name", 120).replace(/[\\/\r\n"]/g, "_");
+      if (kind === "photo" && !["image/jpeg", "image/png"].includes(d.mime))
+        throw new HttpError(400, "The photograph has to be a JPG or PNG picture.");
+      await db
+        .prepare("UPDATE preboarding_documents SET kind=?,name=?,sort_note=CASE WHEN sorted_by='auto' THEN NULL ELSE sort_note END,sorted_by=CASE WHEN sorted_by='auto' THEN 'hr' ELSE sorted_by END WHERE id=?")
+        .run(kind, name, d.id);
+      await audit("preboarding_document_changed", { id: d.id, kind, from: d.kind });
+      return send(200, { ok: true });
+    },
+  );
   router.post(
     "/api/admin/preboarding/documents/:id/verify",
     { perm: "recruitment.manage" },
@@ -688,8 +843,8 @@ export function registerPreboarding(router, app) {
       const d = await ownedDoc(params.id, companyId);
       const verified = (await body()).verified === false ? 0 : 1;
       await db
-        .prepare("UPDATE preboarding_documents SET verified=? WHERE id=?")
-        .run(verified, d.id);
+        .prepare("UPDATE preboarding_documents SET verified=?,sort_note=CASE WHEN ?=1 THEN NULL ELSE sort_note END WHERE id=?")
+        .run(verified, verified, d.id);
       await audit("preboarding_document_verified", { id: d.id, verified });
       return send(200, { ok: true });
     },

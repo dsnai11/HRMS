@@ -737,9 +737,32 @@ function probationWire() {
         )),
   );
 }
+// Document types for joining papers (the employee documents page uses the same keys).
+const PRE_KIND = {
+  id_proof: "ID proof", address_proof: "Address proof", pan: "PAN card", education: "Education",
+  experience: "Experience / salary slips", bank: "Bank proof", medical: "Medical", form16: "Form 16",
+  photo: "Photograph", esi_card: "ESI card", hr_document: "HR document", other: "Other",
+};
+// One PDF with all the joiner's documents: the server cuts it into files by type.
+const BUNDLE_BUTTON = '<button class="secondary" id="pre-bundle">Upload all documents as one PDF</button>';
+function bundlesHtml(pre) {
+  if (!pre.bundles?.length) return "";
+  return `<div class="activity">${pre.bundles
+    .map(
+      (b) =>
+        `<div><strong>${esc(b.name)}</strong> · ${
+          b.status === "sorting"
+            ? '<span class="pill neutral" id="pre-sorting">Sorting the pages…</span>'
+            : b.status === "failed"
+              ? `<span class="pill danger">Could not sort</span> <small>${esc(b.error || "")}</small>`
+              : `<span class="pill">Sorted</span> <small>${b.pages} pages</small>`
+        } <button class="ghost" data-pre-bundle="${b.id}">View original</button></div>`,
+    )
+    .join("")}</div>`;
+}
 function preboardingPanel(pre) {
   if (!pre.invited)
-    return `<h3>Joining portal</h3><p class="muted">Send the candidate a private link to accept the offer, fill in their details and upload documents before day one.</p><div class="actions spaced"><button class="secondary" id="pre-invite">Invite to the joining portal</button></div>`;
+    return `<h3>Joining portal</h3><p class="muted">Send the candidate a private link to accept the offer, fill in their details and upload documents before day one. If they sent all their documents as one PDF, upload it here: each document is found and filed under its own type.</p><div class="actions spaced"><button class="secondary" id="pre-invite">Invite to the joining portal</button>${BUNDLE_BUTTON}</div>`;
   const f = pre.form;
   const rows = [
     ["Date of birth", f.date_of_birth && fmtDate(f.date_of_birth)],
@@ -760,14 +783,55 @@ function preboardingPanel(pre) {
   ].filter(([, v]) => v);
   return `<h3>Joining portal</h3><p><span class="pill ${pre.status === "verified" ? "" : "neutral"}">${PRE_STATUS[pre.status]}</span> <small class="muted">${pre.last_opened_at ? `Last opened ${time(pre.last_opened_at)}` : "Not opened yet"} · link ${pre.expired ? "expired" : `valid to ${fmtDate(pre.expires_at.slice(0, 10))}`}</small></p>${pre.hr_note ? `<p class="muted">Sent back: ${esc(pre.hr_note)}</p>` : ""}${rows.map(([k, v]) => `<div class="activity"><small>${k}</small><br>${esc(v)}</div>`).join("")}${
     pre.documents.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Document</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>${pre.documents.map((d) => `<tr><td>${esc(d.name)}</td><td>${esc(d.kind.replace("_", " "))}</td><td><span class="pill ${d.verified ? "" : "neutral"}">${d.verified ? "Verified" : "Not verified"}</span></td><td><button class="secondary" data-pre-doc="${d.id}">View</button> <button class="ghost" data-pre-verify="${d.id}" data-on="${d.verified ? 0 : 1}">${d.verified ? "Unverify" : "Verify"}</button></td></tr>`).join("")}</tbody></table></div>`
+      ? `<div class="table-wrap"><table><thead><tr><th>Document</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody>${pre.documents.map((d) => `<tr><td>${esc(d.name)}${d.pages ? `<small>${/[–,]/.test(d.pages) ? "Pages" : "Page"} ${esc(d.pages)} of the combined PDF${d.sorted_by === "auto" ? " · sorted automatically" : ""}</small>` : ""}${d.sort_note ? `<small class="warn-text">${esc(d.sort_note)}</small>` : ""}</td><td><select data-pre-kind="${d.id}" data-unnamed="${d.name.startsWith("Not recognised") ? 1 : 0}" aria-label="Type of ${esc(d.name)}">${Object.entries(PRE_KIND).map(([k, l]) => `<option value="${k}" ${k === d.kind ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></td><td><span class="pill ${d.verified ? "" : "neutral"}">${d.verified ? "Verified" : "Not verified"}</span></td><td><button class="secondary" data-pre-doc="${d.id}">View</button> <button class="ghost" data-pre-verify="${d.id}" data-on="${d.verified ? 0 : 1}">${d.verified ? "Unverify" : "Verify"}</button></td></tr>`).join("")}</tbody></table></div>`
       : '<p class="muted">No documents uploaded yet.</p>'
-  }<div class="actions spaced">${pre.status === "submitted" ? '<button id="pre-approve">Approve details</button><button class="secondary" id="pre-changes">Ask for changes</button>' : ""}<button class="ghost" id="pre-invite">Send a new link</button></div>`;
+  }${bundlesHtml(pre)}<div class="actions spaced">${pre.status === "submitted" ? '<button id="pre-approve">Approve details</button><button class="secondary" id="pre-changes">Ask for changes</button>' : ""}${BUNDLE_BUTTON}<button class="ghost" id="pre-invite">Send a new link</button></div>`;
 }
 function wirePreboarding(id, pre, reopen) {
   if (!pre) return;
   const on = (s, fn) =>
     document.querySelector(`dialog ${s}`)?.addEventListener("click", fn);
+  on("#pre-bundle", () =>
+    dialog(
+      "Upload all documents as one PDF",
+      '<label class="full">The PDF the candidate sent (up to 20 MB, 60 pages)<input type="file" name="bundle" accept="application/pdf" required></label><p class="muted full">Each page is read, scanned pages too, on our own server. PAN, Aadhaar, passport, marksheets, degree, relieving letters, salary slips, cheque and the rest are cut out and filed under their own type. Pages it cannot place are kept as "Not recognised" for you to move. The original PDF is kept. The passport-size photo still has to be a separate JPG or PNG.</p>',
+      async () => {
+        const file = document.querySelector("dialog input[name=bundle]").files[0];
+        if (!file) throw new Error("Choose the PDF first.");
+        if (file.type !== "application/pdf" && !/\.pdf$/i.test(file.name)) throw new Error("Choose a PDF file.");
+        if (file.size > 20 * 1024 * 1024) throw new Error("The PDF can be up to 20 MB.");
+        await api(`/admin/candidates/${id}/preboarding/bundle`, {
+          name: file.name.replace(/\.[^.]+$/, "").slice(0, 100) || "documents",
+          mime: "application/pdf",
+          data: await toB64(file),
+        });
+        notice("Uploaded. The pages are being sorted: this takes a few seconds a page.");
+        setTimeout(() => reopen(), 300);
+      },
+    ),
+  );
+  // While a PDF is being sorted, look again every few seconds.
+  if (pre.bundles?.some((b) => b.status === "sorting"))
+    setTimeout(() => {
+      if (document.querySelector("dialog[open] #pre-sorting")) reopen();
+    }, 4000);
+  document.querySelectorAll("dialog [data-pre-bundle]").forEach(
+    (b) => (b.onclick = () => openFile(`/api/admin/preboarding/bundles/${b.dataset.preBundle}/file`)),
+  );
+  document.querySelectorAll("dialog [data-pre-kind]").forEach(
+    (sel) =>
+      (sel.onchange = async () => {
+        try {
+          // A page the server could not place takes the name of the type HR picks.
+          await api(`/admin/preboarding/documents/${sel.dataset.preKind}`, { kind: sel.value, ...(sel.dataset.unnamed === "1" ? { name: PRE_KIND[sel.value] } : {}) }, "PATCH");
+          notice(`Moved to ${PRE_KIND[sel.value]}.`);
+          await reopen();
+        } catch (e) {
+          notice(e.message, true);
+          await reopen();
+        }
+      }),
+  );
   on("#pre-invite", async () => {
     const r = await api(`/admin/candidates/${id}/preboarding/invite`, {});
     viewDialog(

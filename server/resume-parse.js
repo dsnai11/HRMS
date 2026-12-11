@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 
 const MAX_TEXT = 20000;
 
-async function pdfText(bytes) {
+export async function pdfText(bytes) {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const task = pdfjs.getDocument({
     data: new Uint8Array(bytes),
@@ -261,7 +261,7 @@ export async function stopOcr() {
   worker = null;
   if (w) await (await w).terminate();
 }
-function ocrImages(images) {
+export function ocrImages(images) {
   const job = ocrQueue.then(async () => {
     clearTimeout(idle);
     worker ??= import("tesseract.js").then(({ createWorker }) =>
