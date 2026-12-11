@@ -329,7 +329,7 @@ export function registerPreboarding(router, app) {
         sensitive: maskedSensitive(p),
         documents: await docsOf(p.id),
         bundles: await bundlesOf(p.id),
-        doc_kinds: KINDS.filter((k) => !["offer_letter", "transfer_letter", "hr_document"].includes(k)),
+        doc_kinds: KINDS.filter((k) => k !== "offer_letter"),
         credit: await creditInfo(p),
         agreements: (await agreementsFor(db, p.company_id, p.candidate_id)).map(
           (a) => ({
