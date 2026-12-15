@@ -479,6 +479,7 @@ type Course = {
     kind: "text" | "link" | "video";
     body: string;
     done: boolean;
+    uploaded?: boolean;
   }[];
   questions: { id: number; question: string; options: string[] }[];
 };
@@ -521,11 +522,18 @@ function CourseView({
             onPress={() => void Linking.openURL(open.body)}
           />
         )}
+        {open.uploaded && !open.done ? (
+          <Text style={k.body}>
+            This video counts as watched only when it is played to the end in
+            the HRMS website (open it in your phone's browser or on a computer
+            and sign in). Then it shows here as watched.
+          </Text>
+        ) : null}
         <Btn
-          title={open.done ? "Back" : "Mark as read"}
+          title={open.done ? "Back" : open.uploaded ? "Back" : "Mark as read"}
           onPress={() =>
             void attempt(async () => {
-              if (!open.done) {
+              if (!open.done && !open.uploaded) {
                 const r = await api<{ completed: boolean }>(
                   `/learning/${id}/lessons/${open.id}/done`,
                   {},

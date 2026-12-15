@@ -205,7 +205,25 @@ test("a video is uploaded in parts, used by the ready-made AML course, and plays
   assert.equal((await fetch(origin + path)).status, 403);
 
   // The learner finishes the lessons and passes the quiz; the certificate carries the score.
-  for (const l of view.lessons) await call(`/learning/${rid}/lessons/${l.id}/done`, {}, emp);
+  // The uploaded video cannot be marked as watched until it has really been played.
+  const vid = view.lessons[0];
+  const skip = await call(`/learning/${rid}/lessons/${vid.id}/done`, {}, emp);
+  assert.equal(skip.status, 409);
+  assert.match(skip.data.error, /Watch the whole video/);
+  w.setNow("2026-11-06T10:00:00+05:30");
+  // Claiming the whole 10-minute video one second after starting is not believed.
+  await call(`/learning/${rid}/lessons/${vid.id}/watch`, { seen: 600, duration: 600 }, emp);
+  assert.equal((await call(`/learning/${rid}/lessons/${vid.id}/done`, {}, emp)).status, 409);
+  // Played at normal speed for 5 minutes: half is not enough.
+  w.setNow("2026-11-06T10:05:00+05:30");
+  await call(`/learning/${rid}/lessons/${vid.id}/watch`, { seen: 300, duration: 600 }, emp);
+  assert.equal((await call(`/learning/${rid}/lessons/${vid.id}/done`, {}, emp)).status, 409);
+  // Played to the end.
+  w.setNow("2026-11-06T10:10:30+05:30");
+  assert.equal((await call(`/learning/${rid}/lessons/${vid.id}/watch`, { seen: 600, duration: 600 }, emp)).status, 200);
+  assert.equal((await call(`/learning/${rid}/lessons/${vid.id}/done`, {}, emp)).status, 200);
+  // The other lessons are text and need no watching.
+  for (const l of view.lessons.slice(1)) await call(`/learning/${rid}/lessons/${l.id}/done`, {}, emp);
   const { COURSE_TEMPLATES } = await import("../server/course-templates.js");
   const answers = COURSE_TEMPLATES["aml-kyc"].questions.map((q, i) => (i < 12 ? q.correct : (q.correct + 1) % q.options.length));
   const quiz = await call(`/learning/${rid}/quiz`, { answers }, emp);
