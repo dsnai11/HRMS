@@ -150,6 +150,9 @@ export function cleanContent(b) {
   };
 }
 
+const WATCH_SHARE = 0.9; // the share of a video that counts as watched
+const WATCH_SLACK = 20; // seconds of play the first report may already hold
+
 export function registerLearning(router, app) {
   const { db, transaction, clock } = app;
   const nowIso = () => new Date(clock()).toISOString();
@@ -248,15 +251,55 @@ export function registerLearning(router, app) {
       questions,
     });
   });
+  // The player reports how far the learner has really played an uploaded video. The server
+  // keeps the furthest point and does not believe a figure that real time could not have
+  // produced (playing at up to double speed, plus a little slack for the first report).
+  router.post(
+    "/api/learning/:id/lessons/:lessonId/watch",
+    async ({ user, params, body, send }) => {
+      const r = await myRecord(user, params.id);
+      if (r.status === "completed") return send(200, { ok: true });
+      const lesson = await db
+        .prepare("SELECT id,body FROM training_lessons WHERE id=? AND training_id=?")
+        .get(integer(Number(params.lessonId)), r.training_id);
+      if (!lesson) throw new HttpError(404, "Lesson not found.");
+      if (!MEDIA_BODY.test(String(lesson.body))) return send(200, { ok: true });
+      const b = await body();
+      const duration = number(Number(b.duration), "Video length", 1, 86400);
+      const claimed = number(Number(b.seen), "Watched time", 0, 86400);
+      const now = nowIso();
+      const row = await db
+        .prepare("SELECT * FROM training_watch WHERE record_id=? AND lesson_id=?")
+        .get(r.id, lesson.id);
+      const first = row?.first_at ?? now;
+      const real = Math.max(Date.parse(now) - Date.parse(first), 0) / 1000;
+      const seen = Math.min(claimed, duration, real * 2 + WATCH_SLACK);
+      await db
+        .prepare(
+          `INSERT INTO training_watch(record_id,lesson_id,duration,seen,first_at,updated_at) VALUES(?,?,?,?,?,?)
+           ON CONFLICT (record_id,lesson_id) DO UPDATE SET duration=excluded.duration,
+             seen=GREATEST(training_watch.seen,excluded.seen),updated_at=excluded.updated_at`,
+        )
+        .run(r.id, lesson.id, duration, seen, first, now);
+      return send(200, { ok: true });
+    },
+  );
   router.post(
     "/api/learning/:id/lessons/:lessonId/done",
     async ({ user, params, send }) => {
       const r = await myRecord(user, params.id);
       if (r.status === "completed") return send(200, { ok: true });
       const lesson = await db
-        .prepare("SELECT id FROM training_lessons WHERE id=? AND training_id=?")
+        .prepare("SELECT id,body FROM training_lessons WHERE id=? AND training_id=?")
         .get(integer(Number(params.lessonId)), r.training_id);
       if (!lesson) throw new HttpError(404, "Lesson not found.");
+      if (MEDIA_BODY.test(String(lesson.body))) {
+        const w = await db
+          .prepare("SELECT duration,seen FROM training_watch WHERE record_id=? AND lesson_id=?")
+          .get(r.id, lesson.id);
+        if (!w || Number(w.seen) < Number(w.duration) * WATCH_SHARE)
+          throw new HttpError(409, "Watch the whole video first. This lesson can be marked as watched once the video has played to the end.");
+      }
       await db
         .prepare(
           "INSERT INTO training_progress(record_id,lesson_id,done_at) VALUES(?,?,?) ON CONFLICT DO NOTHING",

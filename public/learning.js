@@ -219,13 +219,31 @@ async function courseDialog(recordId) {
         if (v.currentTime > seen + 2) v.currentTime = seen;
       });
     }
-    const unlock = () => {
+    // The server keeps its own count of how much was played, so the lesson cannot be marked
+    // as watched by calling it directly. Report every 15 seconds of play, and at the end.
+    let reported = 0;
+    const report = () => {
+      if (watched || !v.duration || seen <= reported) return Promise.resolve();
+      reported = seen;
+      return api(`/learning/${recordId}/lessons/${v.dataset.video}/watch`, { seen, duration: v.duration }).catch(() => {});
+    };
+    const unlock = async () => {
       const b = document.querySelector(`dialog [data-lesson="${v.dataset.video}"]`);
       if (!b || !b.disabled) return;
+      await report();
       b.disabled = false;
       document.querySelector(`dialog [data-watch-note="${v.dataset.video}"]`)?.remove();
     };
-    v.addEventListener("ended", unlock);
+    if (!watched) {
+      v.addEventListener("timeupdate", () => {
+        if (seen - reported >= 15) report();
+      });
+      v.addEventListener("pause", report);
+    }
+    v.addEventListener("ended", () => {
+      seen = Math.max(seen, v.duration || 0);
+      unlock();
+    });
     v.addEventListener("timeupdate", () => {
       if (v.duration && v.currentTime / v.duration >= 0.95) unlock();
     });
