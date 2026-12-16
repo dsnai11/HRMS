@@ -133,7 +133,7 @@ export function registerPayrollSetup(router, app) {
       const current = await loadConfig(db, companyId);
       const allowed = {
         pf: ["enabled", "restrictToCeiling", "applyWageCode50Rule"],
-        esi: ["enabled"],
+        esi: ["enabled", "includeVariablePay"],
         pt: ["enabled"],
         tds: ["enabled"],
         approval: ["separateApprover"],
@@ -165,6 +165,9 @@ export function registerPayrollSetup(router, app) {
       const startDay = b.cycle?.startDay;
       if (startDay !== undefined)
         current.cycle = { startDay: Math.round(number(startDay, "Pay period start day", 1, 28)) };
+      // 0 follows the law's ceiling; a figure holds PF at that amount instead.
+      const ceiling = b.pf?.ceiling;
+      if (ceiling !== undefined) current.pf = { ...current.pf, ceiling: Math.round(number(ceiling, "PF wage ceiling", 0, 100000)) };
       for (const [section, keys] of Object.entries(allowed))
         for (const key of keys) {
           const v = b[section]?.[key];

@@ -1974,3 +1974,17 @@ test("salaries import from the old payroll's CTC register", async (t) => {
     [["BASIC", 20000], ["HRA", 8000], ["SPECIAL", 2000]],
   );
 });
+
+test("comparing another payroll's month with these rules saves nothing", async (t) => {
+  const w = await payrollWorld(t);
+  const { call, people, db } = w;
+  const pay = people.pay.token;
+  await call("/admin/payroll/settings", { pf: { ceiling: 15000, applyWageCode50Rule: false }, esi: { includeVariablePay: true } }, pay, "PATCH");
+  const row = { employee_code: "X1", state: "Rajasthan", gender: "Male", pay_days: 30, rates: { Basic: 30000, HRA: 12000 }, variable: 0, other_deductions: 96, earnings: 42000, pf: 1800, esi: 0, pt: 0, net: 40104 };
+  const body = { month: "2026-11", rows: [row, { ...row, employee_code: "X2", pf: 3000, net: 38904 }] };
+  assert.equal((await call("/admin/payroll/compare", body, people.hr.token)).status, 403);
+  const r = (await call("/admin/payroll/compare", body, pay)).data;
+  assert.deepEqual([r.compared, r.different, r.match.pf, r.match.net], [2, 1, 1, 1], JSON.stringify(r));
+  assert.deepEqual(r.differences[0].off, ["pf", "net"]);
+  assert.equal(Number((await db.prepare("SELECT COUNT(*) n FROM employee_salaries").get()).n), 0);
+});
