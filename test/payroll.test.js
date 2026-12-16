@@ -1939,3 +1939,38 @@ test("bills against a bill-backed component are verified by payroll and lower TD
   await w.db.prepare("UPDATE salary_bills SET status='verified',verified_amount=30000 WHERE id=?").run(b3);
   assert.equal((await call("/salary-bills", undefined, e4)).data.components[0].exempt, 36000);
 });
+
+test("salaries import from the old payroll's CTC register", async (t) => {
+  const w = await payrollWorld(t);
+  const { call, people, db } = w;
+  const pay = people.pay.token;
+  const codeOf = async (key) =>
+    (await db.prepare("SELECT employee_code FROM users WHERE id=?").get(people[key].id)).employee_code;
+  const body = {
+    effective_from: "2026-11-01",
+    rows: [
+      {
+        employee_code: await codeOf("e1"),
+        amounts: { Basic: "240,000", HRA: "96000", "Special Allowance": "24000", "Employer PF": "21600", Gratuity: "11544" },
+      },
+      { employee_code: "NOPE", amounts: { Basic: "1200" } },
+    ],
+  };
+  assert.equal((await call("/admin/payroll/salaries/import-ctc", body, people.hr.token)).status, 403);
+  const dry = await call("/admin/payroll/salaries/import-ctc", { ...body, dry_run: true }, pay);
+  assert.deepEqual([dry.data.ok, dry.data.failed], [1, 1]);
+  const done = await call("/admin/payroll/salaries/import-ctc", body, pay);
+  assert.deepEqual([done.data.ok, done.data.failed], [1, 1], JSON.stringify(done.data));
+  const saved = await db
+    .prepare("SELECT * FROM employee_salaries WHERE user_id=? ORDER BY id DESC LIMIT 1")
+    .get(people.e1.id);
+  // Gratuity and the employer's PF are not part of monthly pay.
+  assert.deepEqual([saved.monthly_gross, saved.pf_applicable, saved.esi_applicable], [30000, 1, 0]);
+  const lines = await db
+    .prepare("SELECT code,amount FROM employee_salary_lines WHERE salary_id=? ORDER BY code")
+    .all(saved.id);
+  assert.deepEqual(
+    lines.map((l) => [l.code, l.amount]),
+    [["BASIC", 20000], ["HRA", 8000], ["SPECIAL", 2000]],
+  );
+});

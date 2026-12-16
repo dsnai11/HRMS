@@ -526,7 +526,7 @@ export function registerPayrollSetup(router, app) {
     },
   );
   // Reads and checks a salary request; shared by the preview and the real thing.
-  async function salarySpec(companyId, personId, b) {
+  async function salarySpec(companyId, personId, b, lines) {
     const person = await requireOwned(
       db,
       "users",
@@ -560,7 +560,8 @@ export function registerPayrollSetup(router, app) {
     const components = await listComponents(companyId);
     let built;
     try {
-      built = buildSalaryLines(components, gross);
+      // An import brings each person's own amounts; otherwise the structure works them out.
+      built = lines ?? buildSalaryLines(components, gross);
     } catch (e) {
       throw new HttpError(422, e.message);
     }
@@ -635,8 +636,8 @@ export function registerPayrollSetup(router, app) {
     },
   );
   // Shared with career changes (increments).
-  const setSalary = async (user, companyId, personId, b, audit) => {
-    const spec = await salarySpec(companyId, personId, b);
+  const setSalary = async (user, companyId, personId, b, audit, lines) => {
+    const spec = await salarySpec(companyId, personId, b, lines);
     const locked = await lastLockedMonth(companyId);
     const backdated = Boolean(locked) && spec.effective.slice(0, 7) <= locked;
     if (backdated && b.arrears !== true)
