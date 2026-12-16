@@ -193,6 +193,7 @@ function importSalariesCard() {
   card.innerHTML = `<div class="card-head"><div><h2>Import salaries</h2><p class="muted">CSV with: ${SALARY_COLUMNS.join(", ")}. Required: employee_code, monthly_gross, effective_from (YYYY-MM-DD). pf, esi and pt take yes or no; ESI defaults to yes at ₹21,000 or less. Tax regime is new unless you write old. Needs the salary structure to be set up first.</p></div><div class="actions"><button class="ghost" id="sal-sample">Download a sample</button><button id="sal-import">Choose a CSV file</button></div></div><input type="file" id="sal-file" accept=".csv,text/csv" hidden>`;
   tab.append(card);
   importCtcCard(tab);
+  compareCard(tab);
   card.querySelector("#sal-sample").onclick = () =>
     sampleCsv(
       "salaries-sample.csv",
@@ -285,6 +286,83 @@ function importCtcCard(tab) {
           notice(`${done.ok} salaries saved, ${done.failed} skipped.`);
           render();
         }),
+      );
+    } catch (e) {
+      notice(e.message, true);
+    }
+  };
+}
+
+// Sets another payroll's month beside HRMS's own rules, from its "Employee Salary" report.
+// Nothing is saved.
+async function registerRows(file) {
+  for (const rows of await dgXlsxSheets(file)) {
+    const at = rows.findIndex((r) => r.cells.includes("EMPLOYEE_CODE") && r.cells.includes("Rate Earning"));
+    if (at < 0) continue;
+    const head = rows[at].cells.map((c) => c.trim());
+    const col = (name) => head.indexOf(name);
+    const rateCols = head.map((h, i) => [h, i]).filter(([h]) => h.endsWith("_rate"));
+    const num = (r, name) => Number(String(r.cells[col(name)] ?? "").replaceAll(",", "")) || 0;
+    // Earnings with no rate (incentives, arrears, fuel) are the month's variable pay.
+    const rated = new Set(rateCols.map(([h]) => h.replace(/_rate$/, "")));
+    const variable = head.slice(col("Rate Earning") + 1, col("Actual Earning")).filter((h) => !rated.has(h));
+    const known = ["PF", "ESI", "Professional Tax"];
+    return rows
+      .slice(at + 1)
+      .filter((r) => r.cells[col("EMPLOYEE_CODE")] && r.cells[col("State")] && num(r, "Rate Earning") > 0) // no state: the totals row
+      .map((r) => ({
+        employee_code: r.cells[col("EMPLOYEE_CODE")],
+        state: r.cells[col("State")] ?? "",
+        gender: r.cells[col("Gender")] ?? "",
+        pay_days: num(r, "Pay Days"),
+        rates: Object.fromEntries(rateCols.map(([h, i]) => [h.replace(/_rate$/, ""), r.cells[i] ?? ""])),
+        variable: variable.reduce((sum, name) => sum + num(r, name), 0),
+        other_deductions: num(r, "Total Deduction") - known.reduce((sum, name) => sum + num(r, name), 0),
+        earnings: num(r, "Actual Earning"),
+        pf: num(r, "PF"),
+        esi: num(r, "ESI"),
+        pt: num(r, "Professional Tax"),
+        net: num(r, "Net Pay"),
+      }));
+  }
+  throw new Error("This is not the Employee Salary report (.xlsx).");
+}
+const COMPARE_PARTS = { earnings: "Earnings", pf: "PF", esi: "ESI", pt: "Professional tax", net: "Net pay" };
+function compareCard(tab) {
+  const card = document.createElement("div");
+  card.className = "card";
+  card.innerHTML = `<div class="card-head"><div><h2>Compare with the old payroll</h2><p class="muted">Choose its "Employee Salary" report (.xlsx) for one month. HRMS works the same month out with its own rules and lists the differences. Nothing is saved.</p></div><div class="actions"><label>Pay month<input type="month" id="cmp-month" value="${today().slice(0, 7)}"></label><button id="cmp-choose">Choose the report</button></div></div><input type="file" id="cmp-file" accept=".xlsx" hidden>`;
+  tab.append(card);
+  const file = card.querySelector("#cmp-file");
+  card.querySelector("#cmp-choose").onclick = () => file.click();
+  file.onchange = async () => {
+    const f = file.files[0];
+    file.value = "";
+    if (!f) return;
+    const month = card.querySelector("#cmp-month").value;
+    try {
+      const rows = await registerRows(f);
+      const total = { compared: 0, different: 0, match: {}, differences: [], states: new Set() };
+      for (let i = 0; i < rows.length; i += 400) {
+        const part = await api("/admin/payroll/compare", { month, rows: rows.slice(i, i + 400) });
+        total.compared += part.compared;
+        total.different += part.different;
+        for (const k of Object.keys(COMPARE_PARTS)) total.match[k] = (total.match[k] ?? 0) + part.match[k];
+        total.differences.push(...part.differences);
+        part.statesWithoutSlabs.forEach((s) => total.states.add(s));
+      }
+      viewDialog(
+        "Old payroll and HRMS, side by side",
+        `<p><strong>${total.compared - total.different}</strong> of ${total.compared} people match on everything.</p>${Object.entries(COMPARE_PARTS)
+          .map(([k, label]) => `<div class="kv"><span>${label}</span><strong>${total.match[k]} of ${total.compared}</strong></div>`)
+          .join("")}${total.states.size ? `<p class="muted">No professional tax slabs in HRMS for: ${esc([...total.states].join(", "))}.</p>` : ""}${
+          total.differences.length
+            ? `<div class="table-wrap"><table><thead><tr><th>Employee code</th><th>Differs in (old → HRMS)</th></tr></thead><tbody>${total.differences
+                .slice(0, 100)
+                .map((d) => `<tr><td>${esc(d.code)}</td><td>${d.off.map((p) => `${COMPARE_PARTS[p]} ${inr(d.theirs[p])} → ${inr(d.ours[p])}`).join("<br>")}</td></tr>`)
+                .join("")}</tbody></table></div>`
+            : ""
+        }`,
       );
     } catch (e) {
       notice(e.message, true);

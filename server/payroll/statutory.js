@@ -116,6 +116,15 @@ export const PT_PRESETS = {
     [15001, 20000, 150, null, null],
     [20001, null, 200, null, null],
   ],
+  // Set yearly by the state; the monthly amounts below, with the balance in March.
+  "Madhya Pradesh": [
+    [0, 18750, 0, null, null],
+    [18751, 25000, 125, null, null],
+    [25001, 33333, 167, null, null],
+    [25001, 33333, 163, null, 3],
+    [33334, null, 208, null, null],
+    [33334, null, 212, null, 3],
+  ],
   Gujarat: [
     [0, 12000, 0, null, null],
     [12001, null, 200, null, null],

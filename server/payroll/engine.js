@@ -79,8 +79,8 @@ export function ceilingSegments(month) {
   return segs;
 }
 // Wage base for a month: wages capped at each ceiling, weighted by days under it.
-const cappedWages = (wages, month) =>
-  ceilingSegments(month).reduce(
+const cappedWages = (wages, month, fixed = 0) =>
+  fixed ? Math.min(wages, fixed) : ceilingSegments(month).reduce(
     (sum, s) =>
       sum + (Math.min(wages, s.ceiling) * s.days) / daysInMonth(month),
     0,
@@ -96,13 +96,13 @@ export const pfWages = (basicWages, remuneration, apply50) =>
 export function pfContributions(
   wages,
   month,
-  { restrictToCeiling = true, epsEligible = true } = {},
+  { restrictToCeiling = true, epsEligible = true, ceiling = 0 } = {},
 ) {
-  const base = restrictToCeiling ? cappedWages(wages, month) : wages;
+  const base = restrictToCeiling ? cappedWages(wages, month, ceiling) : wages;
   const employee = round(base * PF.employeeRate);
   const employerTotal = round(base * PF.employerRate);
-  const eps = epsEligible ? round(cappedWages(wages, month) * PF.epsRate) : 0;
-  const edliWages = cappedWages(wages, month);
+  const eps = epsEligible ? round(cappedWages(wages, month, ceiling) * PF.epsRate) : 0;
+  const edliWages = cappedWages(wages, month, ceiling);
   return {
     wages: round(wages),
     eps_wages: round(edliWages),
@@ -203,6 +203,7 @@ export function computePayslip({
     pf = pfContributions(wages, month, {
       restrictToCeiling: config.pf.restrictToCeiling,
       epsEligible: flags.eps_eligible !== false,
+      ceiling: config.pf.ceiling,
     });
     // Voluntary PF: extra employee contribution on the same wages; the employer pays
     // nothing extra, and the ECR reports it inside the employee share.
@@ -220,7 +221,9 @@ export function computePayslip({
     const earned = earnings
       .filter((e) => e.esi_wage)
       .reduce((s, e) => s + e.amount, 0);
-    esi = esiContributions(full, earned);
+    // Incentives and other one-off pay count as ESI wages when the company says so.
+    const variable = config.esi.includeVariablePay ? oneOffEarnings.reduce((s, a) => s + a.amount, 0) : 0;
+    esi = esiContributions(full, earned + variable);
   }
   // Professional tax, on the month's gross.
   const ptAmount =

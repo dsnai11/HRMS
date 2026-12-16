@@ -19,6 +19,7 @@ import { registerLeave } from "./routes/leave.js";
 import { registerRegularization } from "./routes/regularization.js";
 import { registerSummary } from "./routes/summary.js";
 import { registerPayrollSetup } from "./routes/payroll-setup.js";
+import { registerPayrollCompare } from "./routes/payroll-compare.js";
 import { registerPayrollRuns } from "./routes/payroll-runs.js";
 import { registerPayrollExtras } from "./routes/payroll-extras.js";
 import { registerRecruitment } from "./routes/recruitment.js";
@@ -295,6 +296,7 @@ export function createApp({
     registerRegularization,
     registerSummary,
     registerPayrollSetup,
+    registerPayrollCompare,
     registerPayrollReports, // before the payslip :runId route, so /payslips/ytd is not read as an id
     registerPayrollRuns,
     registerPayrollExtras,
