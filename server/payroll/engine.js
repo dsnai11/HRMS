@@ -190,9 +190,9 @@ export function computePayslip({
     regularGross + oneOffEarnings.reduce((s, a) => s + a.amount, 0);
 
   // Provident fund.
-  const basicEarned = earnings
-    .filter((e) => e.is_basic)
-    .reduce((s, e) => s + e.amount, 0);
+  const basicEarned =
+    earnings.filter((e) => e.is_basic).reduce((s, e) => s + e.amount, 0) +
+    oneOffEarnings.filter((a) => a.pf_wage).reduce((s, a) => s + a.amount, 0);
   let pf = null;
   if (config.pf.enabled && flags.pf_applicable) {
     const wages = pfWages(
@@ -229,7 +229,8 @@ export function computePayslip({
   const ptAmount =
     config.pt.enabled && flags.pt_applicable && ptSlabs.length
       ? professionalTax(ptSlabs, {
-          gross: grossEarnings,
+          // Incentives and other one-off pay can be left out of the tax.
+          gross: config.pt.excludeVariablePay ? regularGross : grossEarnings,
           gender: person.gender,
           monthNumber: Number(month.slice(5, 7)),
         })
