@@ -192,6 +192,7 @@ function importSalariesCard() {
   card.id = "salary-import-card";
   card.innerHTML = `<div class="card-head"><div><h2>Import salaries</h2><p class="muted">CSV with: ${SALARY_COLUMNS.join(", ")}. Required: employee_code, monthly_gross, effective_from (YYYY-MM-DD). pf, esi and pt take yes or no; ESI defaults to yes at ₹21,000 or less. Tax regime is new unless you write old. Needs the salary structure to be set up first.</p></div><div class="actions"><button class="ghost" id="sal-sample">Download a sample</button><button id="sal-import">Choose a CSV file</button></div></div><input type="file" id="sal-file" accept=".csv,text/csv" hidden>`;
   tab.append(card);
+  importCtcCard(tab);
   card.querySelector("#sal-sample").onclick = () =>
     sampleCsv(
       "salaries-sample.csv",
@@ -226,6 +227,60 @@ function importSalariesCard() {
             {},
             300,
           );
+          document.querySelector("dialog")?.remove();
+          notice(`${done.ok} salaries saved, ${done.failed} skipped.`);
+          render();
+        }),
+      );
+    } catch (e) {
+      notice(e.message, true);
+    }
+  };
+}
+
+// Salaries straight from the old payroll's "Employee CTC Register" report (.xlsx). Only the
+// employee code and the salary columns leave this computer; PAN, Aadhaar and the rest do not.
+async function ctcRows(file) {
+  for (const rows of await dgXlsxSheets(file)) {
+    const at = rows.findIndex((r) => r.cells.includes("EMPLOYEE_CODE") && r.cells.includes("Basic"));
+    if (at < 0) continue;
+    const head = rows[at].cells;
+    const first = head.indexOf("Basic");
+    const last = head.indexOf("Net CTC");
+    const code = head.indexOf("EMPLOYEE_CODE");
+    const status = head.indexOf("Employee Status");
+    return rows
+      .slice(at + 1)
+      .filter((r) => r.cells[code] && r.cells[status] !== "RELIEVED")
+      .map((r) => ({
+        employee_code: r.cells[code],
+        amounts: Object.fromEntries(head.slice(first, last).map((name, i) => [name, r.cells[first + i] ?? ""])),
+      }));
+  }
+  throw new Error("This is not the Employee CTC Register report (.xlsx).");
+}
+function importCtcCard(tab) {
+  const card = document.createElement("div");
+  card.className = "card";
+  card.innerHTML = `<div class="card-head"><div><h2>Import from the old payroll</h2><p class="muted">Choose the "Employee CTC Register" report (.xlsx). Yearly amounts are divided by 12, and each person keeps their own salary parts. Relieved employees are left out.</p></div><div class="actions"><label>Salaries apply from<input type="date" id="ctc-from" value="${today().slice(0, 8)}01"></label><button id="ctc-import">Choose the report</button></div></div><input type="file" id="ctc-file" accept=".xlsx" hidden>`;
+  tab.append(card);
+  const file = card.querySelector("#ctc-file");
+  card.querySelector("#ctc-import").onclick = () => file.click();
+  file.onchange = async () => {
+    const f = file.files[0];
+    file.value = "";
+    if (!f) return;
+    const extra = { effective_from: card.querySelector("#ctc-from").value };
+    try {
+      const rows = await ctcRows(f);
+      const dry = await sendChunks("/admin/payroll/salaries/import-ctc", rows, { ...extra, dry_run: true }, 200);
+      viewDialog(
+        "Check before importing",
+        `<p><strong>${dry.ok}</strong> salaries are ready to save. <strong>${dry.failed}</strong> people will be skipped.</p>${reportTable(dry.report, [["code", "Employee code"]])}${dry.ok ? '<div class="actions"><button id="go-ctc">Save salaries</button></div>' : ""}`,
+      );
+      document.querySelector("dialog #go-ctc")?.addEventListener("click", (e) =>
+        busy(e.target, async () => {
+          const done = await sendChunks("/admin/payroll/salaries/import-ctc", rows, extra, 100);
           document.querySelector("dialog")?.remove();
           notice(`${done.ok} salaries saved, ${done.failed} skipped.`);
           render();

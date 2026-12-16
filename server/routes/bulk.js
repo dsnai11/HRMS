@@ -19,6 +19,27 @@ const yes = (v, fallback) =>
     ? fallback
     : ["yes", "y", "true", "1"].includes(key(v));
 
+// The salary columns of the "Employee CTC Register" report of the old payroll software, as
+// [column, component code, component name]. Amounts there are for a year.
+export const CTC_EARNINGS = [
+  ["Basic", "BASIC", "Basic salary"],
+  ["HRA", "HRA", "House rent allowance"],
+  ["Statutory Bonus", "STATBONUS", "Statutory bonus"],
+  ["LTA", "LTA", "Leave travel allowance"],
+  ["Internet Reimbursement", "INTERNET", "Internet reimbursement"],
+  ["Books and Periodic Allowance", "BOOKS", "Books and periodic allowance"],
+  ["Conveyance Reimbursement", "CONVEYANCE", "Conveyance reimbursement"],
+  ["Food Allowance", "FOOD", "Food allowance"],
+  ["Uniform Allowance", "UNIFORM", "Uniform allowance"],
+  ["Variable Pay", "VARIABLE", "Variable pay"],
+  ["Personal Attendants", "ATTENDANT", "Personal attendants"],
+  ["Special Allowance", "SPECIAL", "Special allowance"],
+];
+const amountOf = (v) => {
+  const n = Number(String(v ?? "").replaceAll(",", "") || 0);
+  return Number.isFinite(n) && n >= 0 ? n : NaN;
+};
+
 // Loads people, departments and so on in bulk from a spreadsheet exported as CSV (the portal
 // parses the file and sends rows). Both imports take dry_run to check without saving.
 export function registerBulk(router, app) {
@@ -447,6 +468,127 @@ export function registerBulk(router, app) {
         failed: report.filter((r) => r.status === "failed").length,
         report: report.slice(0, 300),
       });
+    },
+  );
+  // Salaries from the old payroll's CTC register: each person keeps their own amounts.
+  router.post(
+    "/api/admin/payroll/salaries/import-ctc",
+    { perm: "payroll.manage" },
+    async ({ user, companyId, body, send, audit }) => {
+      const b = await body(1_000_000);
+      if (!Array.isArray(b.rows) || !b.rows.length) throw new HttpError(400, "Add at least one row.");
+      if (b.rows.length > MAX_ROWS * 2) throw new HttpError(413, `Send at most ${MAX_ROWS * 2} rows at a time.`);
+      const effective = String(b.effective_from ?? "");
+      if (!isDate(effective)) throw new HttpError(400, "Effective from must be YYYY-MM-DD.");
+      const dry = b.dry_run === true;
+
+      const find = async () =>
+        new Map(
+          (await db.prepare("SELECT id,code,calc FROM salary_components WHERE company_id=?").all(companyId)).map((c) => [
+            key(c.code),
+            c,
+          ]),
+        );
+      let components = await find();
+      if (!dry) {
+        // Add the parts the structure does not have yet. Basic, HRA and special allowance also
+        // work out salaries typed in by hand, as in the default structure; the rest only
+        // carry imported amounts, so they stay out of that calculation (inactive).
+        const byHand = { BASIC: ["percent_of_gross", 50], HRA: ["percent_of_basic", 40], SPECIAL: ["balance", 0] };
+        const fresh = components.size === 0;
+        for (const [order, [, code, name]] of CTC_EARNINGS.entries()) {
+          if (components.has(key(code))) continue;
+          const [calc, value] = (fresh && byHand[code]) || ["fixed", 0];
+          await db
+            .prepare(
+              "INSERT INTO salary_components(company_id,code,name,calc,value,is_basic,taxable,esi_wage,active,sort_order,created_at) VALUES(?,?,?,?,?,?,1,1,?,?,?)",
+            )
+            .run(companyId, code, name, calc, value, code === "BASIC" ? 1 : 0, fresh && byHand[code] ? 1 : 0, (order + 1) * 10, new Date(clock()).toISOString());
+        }
+        components = await find();
+      }
+
+      const people = new Map(
+        (
+          await db
+            .prepare("SELECT id,employee_code,active FROM users WHERE company_id=? AND employee_code IS NOT NULL")
+            .all(companyId)
+        ).map((u) => [key(u.employee_code), u]),
+      );
+      const report = [];
+      let ok = 0;
+      for (const [i, r] of b.rows.entries()) {
+        const line = i + 1,
+          code = String(r?.employee_code ?? "").trim();
+        const fail = (reason) => report.push({ line, code, status: "failed", reason });
+        const person = people.get(key(code));
+        if (!person) {
+          fail("No employee with this code in HRMS");
+          continue;
+        }
+        if (!person.active) {
+          fail("Not an active employee in HRMS");
+          continue;
+        }
+        const parts = CTC_EARNINGS.map(([column, componentCode, name]) => ({
+          code: componentCode,
+          name,
+          amount: Math.round(amountOf(r.amounts?.[column]) / 12),
+        }));
+        if (parts.some((p) => Number.isNaN(p.amount))) {
+          fail("An amount is not a number");
+          continue;
+        }
+        const gross = parts.reduce((sum, p) => sum + p.amount, 0);
+        if (!(gross >= 1 && gross <= 10000000)) {
+          fail("No salary in the file");
+          continue;
+        }
+        if (
+          await db
+            .prepare("SELECT 1 FROM employee_salaries WHERE user_id=? AND effective_from=?")
+            .get(person.id, effective)
+        ) {
+          fail("Already has a salary from that date");
+          continue;
+        }
+        if (dry) {
+          ok++;
+          continue;
+        }
+        try {
+          await app.setSalary(
+            user,
+            companyId,
+            person.id,
+            {
+              effective_from: effective,
+              monthly_gross: gross,
+              // The old payroll paid an employer share only for people it covered.
+              pf_applicable: amountOf(r.amounts?.["Employer PF"]) > 0,
+              esi_applicable: amountOf(r.amounts?.["Employer Contribution to ESI"]) > 0,
+              pt_applicable: true,
+              note: "Imported from the CTC register",
+            },
+            audit,
+            parts
+              .filter((p) => p.amount > 0)
+              .map((p) => ({ ...p, component_id: components.get(key(p.code)).id })),
+          );
+          ok++;
+          report.push({ line, code, status: "saved" });
+        } catch (e) {
+          fail(e instanceof HttpError ? e.message : "Could not be saved");
+        }
+      }
+      if (!dry)
+        await audit("salaries_imported", {
+          saved: ok,
+          failed: report.filter((r) => r.status === "failed").length,
+          from: "ctc_register",
+        });
+      const failed = report.filter((r) => r.status === "failed");
+      return send(200, { dry_run: dry, ok, failed: failed.length, report: failed.slice(0, 300) });
     },
   );
 }
