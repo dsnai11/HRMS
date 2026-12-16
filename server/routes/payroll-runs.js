@@ -3,7 +3,7 @@ import { insertMany } from "../db.js";
 import { HttpError, csvCell, integer, isoDate, number } from "../http.js";
 import { requireOwned } from "../scope.js";
 import { computeMuster } from "../muster.js";
-import { monthRange } from "../calendar.js";
+import { daysBetween, payPeriod } from "../calendar.js";
 import { computePayslip } from "../payroll/engine.js";
 import { taxYearOf } from "../payroll/tax.js";
 import { billExemptions } from "./salary-bills.js";
@@ -27,7 +27,9 @@ export function registerPayrollRuns(router, app) {
   async function computeRun(run) {
     const { company_id: companyId, month } = run;
     const config = await loadConfig(db, companyId);
-    const muster = await computeMuster(app, { companyId, month });
+    const period = payPeriod(month, config.cycle.startDay);
+    const periodDays = daysBetween(period.from, period.to) + 1;
+    const muster = await computeMuster(app, { companyId, month, range: period });
     const musterOf = new Map(muster.people.map((p) => [p.user_id, p]));
     const people = await db
       .prepare(
@@ -85,9 +87,9 @@ export function registerPayrollRuns(router, app) {
     const otSettings = await overtimeSettings(db, companyId);
     const dueOt = await db
       .prepare(
-        "SELECT id,user_id,minutes_approved FROM overtime_requests WHERE company_id=? AND status='approved' AND paid_run_id IS NULL AND substr(date,1,7)<=?",
+        "SELECT id,user_id,minutes_approved FROM overtime_requests WHERE company_id=? AND status='approved' AND paid_run_id IS NULL AND date<=?",
       )
-      .all(companyId, month);
+      .all(companyId, period.to);
     const lwfRules = (
       await db
         .prepare("SELECT * FROM lwf_rules WHERE company_id=?")
@@ -176,6 +178,7 @@ export function registerPayrollRuns(router, app) {
       ];
       const slip = computePayslip({
         month,
+        periodDays,
         config,
         lines: (linesOf.get(salary.id) ?? []).map((l) => ({
           code: l.code,
@@ -223,6 +226,7 @@ export function registerPayrollRuns(router, app) {
           pt_deducted: (o.pt_deducted ?? 0) + (pr.pt ?? 0),
         },
       });
+      slip.period = period;
       const notCounted =
         m?.days.filter((d) => d.status === "not_started").length ?? 0;
       if (notCounted)
@@ -313,10 +317,10 @@ export function registerPayrollRuns(router, app) {
       const b = await body();
       if (!MONTH.test(b.month ?? ""))
         throw new HttpError(400, "Choose a month like 2026-09.");
-      if (
-        b.month > currentMonth() ||
-        (b.month === currentMonth() && b.allow_current !== true)
-      )
+      // Complete once its pay period is over (with a 21–20 cycle, from the 21st).
+      const { to } = payPeriod(b.month, (await loadConfig(db, companyId)).cycle.startDay);
+      const complete = to < app.dayOf(new Date(app.clock()).toISOString());
+      if (!complete && !(b.month === currentMonth() && b.allow_current === true))
         throw new HttpError(
           422,
           "Payroll can only be run for a completed month.",

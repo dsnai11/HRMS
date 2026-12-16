@@ -45,6 +45,10 @@ export const TYPES = {
 };
 const MAX_BYTES = 2 * 1024 * 1024;
 
+// A document that states a person's pay: the owner and payroll staff only.
+export const salaryHidden = (user, d) =>
+  d.user_id !== user.id && !can(user, "payroll.read") && (d.kind === "offer_letter" || Boolean(d.salary));
+
 /** Validates an uploaded file body {mime,data}; returns the decoded bytes. */
 export function checkFile(b) {
   const mime = oneOf(b.mime, "File type", Object.keys(TYPES));
@@ -74,7 +78,7 @@ export function registerDocuments(router, app) {
   const { db, clock } = app;
   const nowIso = () => new Date(clock()).toISOString();
   const LIST =
-    "SELECT d.id,d.user_id,d.kind,d.name,d.mime,d.size,d.verified_at,d.created_at,v.name verified_by_name,up.name uploaded_by_name FROM documents d LEFT JOIN users v ON v.id=d.verified_by LEFT JOIN users up ON up.id=d.uploaded_by";
+    "SELECT d.id,d.user_id,d.salary,d.kind,d.name,d.mime,d.size,d.verified_at,d.created_at,v.name verified_by_name,up.name uploaded_by_name FROM documents d LEFT JOIN users v ON v.id=d.verified_by LEFT JOIN users up ON up.id=d.uploaded_by";
   const mayAccess = (user, ownerId) =>
     ownerId === user.id || can(user, "employees.write");
 
@@ -96,7 +100,9 @@ export function registerDocuments(router, app) {
             `${LIST} WHERE d.user_id=? AND d.deleted_at IS NULL ORDER BY d.id DESC`,
           )
           .all(target)
-      ).map((d) => ({ ...d, folder: folderOf(d.kind) })),
+      )
+        .filter((d) => !salaryHidden(user, d))
+        .map((d) => ({ ...d, folder: folderOf(d.kind) })),
     );
   });
   router.post("/api/documents", async ({ user, body, send, audit }) => {
@@ -188,7 +194,7 @@ export function registerDocuments(router, app) {
           .get(d.id, user.company_id);
         return r ? mayDecide(app, user, r.user_id) : false;
       };
-      if (d.deleted_at || !(mayAccess(user, d.user_id) || (await forLeave())))
+      if (d.deleted_at || salaryHidden(user, d) || !(mayAccess(user, d.user_id) || (await forLeave())))
         throw new HttpError(404, "Document not found.");
       if (d.user_id !== user.id)
         await audit("document_viewed", { id: d.id, employeeId: d.user_id });

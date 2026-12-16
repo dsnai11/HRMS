@@ -308,18 +308,14 @@ test("directory, referrals and career changes", async (t) => {
     ).status,
     201,
   );
-  const inc = (
-    await call(
-      "/admin/changes",
-      {
-        user_id: people.emp.id,
-        kind: "increment",
-        effective_date: "2026-11-01",
-        monthly_gross: 24000,
-      },
-      hr,
-    )
-  ).data.id;
+  const raise = {
+    user_id: people.emp.id,
+    kind: "increment",
+    effective_date: "2026-11-01",
+    monthly_gross: 24000,
+  };
+  assert.equal((await call("/admin/changes", raise, hr)).status, 403, "HR cannot record salary");
+  const inc = (await call("/admin/changes", raise, people.boss.token)).data.id;
   assert.equal(
     (await call(`/admin/changes/${inc}/apply`, {}, hr)).status,
     403,

@@ -872,6 +872,24 @@ test("a payroll run computes pay, locks on approval, and gives employees their p
   );
 });
 
+test("a 21st-to-20th pay period counts those days", async (t) => {
+  const w = await prepared(t, "2026-10-21T10:00:00+05:30");
+  const { call, people } = w;
+  const pay = people.pay.token;
+  await w.attend("e1", "2026-09");
+  assert.equal(
+    (await call("/admin/payroll/settings", { cycle: { startDay: 21 } }, pay, "PATCH")).status,
+    200,
+  );
+  // On 21 October the October period (21 Sep – 20 Oct) is over, though the month is not.
+  const run = await call("/admin/payroll/runs", { month: "2026-10" }, pay);
+  assert.equal(run.status, 201, JSON.stringify(run.data));
+  const e1 = await itemOf(w, pay, run.data.id, "e1");
+  assert.deepEqual(e1.period, { from: "2026-09-21", to: "2026-10-20" });
+  assert.equal(e1.days_in_month, 30);
+  assert.ok(e1.paid_days <= 30 && e1.paid_days > 0, String(e1.paid_days));
+});
+
 test("income tax carries across months from approved runs and opening balances", async (t) => {
   const w = await prepared(t);
   const { call, people } = w;

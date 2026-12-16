@@ -19,6 +19,18 @@ export const monthRange = (month) => {
   const [y, m] = month.split("-").map(Number);
   return { from: `${month}-01`, to: fmt(Date.UTC(y, m, 0)) };
 };
+// The days a month's pay covers. With a start day of 21, November pays 21 October to 20 November.
+export const payPeriod = (month, startDay = 1) => {
+  if (!(startDay > 1)) return monthRange(month);
+  const [y, m] = month.split("-").map(Number);
+  return { from: fmt(Date.UTC(y, m - 2, startDay)), to: fmt(Date.UTC(y, m - 1, startDay - 1)) };
+};
+// The pay month a date is paid in.
+export const payMonthOf = (date, startDay = 1) => {
+  if (!(startDay > 1) || Number(date.slice(8, 10)) < startDay) return date.slice(0, 7);
+  const [y, m] = date.split("-").map(Number);
+  return fmt(Date.UTC(y, m, 1)).slice(0, 7);
+};
 // 1 for the first Saturday (or any weekday) of its month, 2 for the second…
 export const occurrenceInMonth = (date) =>
   Math.ceil(Number(date.slice(8, 10)) / 7);

@@ -36,6 +36,7 @@ export async function loadConfig(db, companyId) {
   for (const [section, defaults] of Object.entries({
     ...DEFAULT_CONFIG,
     approval: { separateApprover: false },
+    cycle: { startDay: 1 },
     bonus: { rate: 8.33, minimumWage: 0 },
     leaveEncashment: { basis: "basic", divisor: 30 },
   }))
@@ -161,6 +162,9 @@ export function registerPayrollSetup(router, app) {
           ...current.leaveEncashment,
           divisor: number(le.divisor, "Encashment divisor", 20, 31),
         };
+      const startDay = b.cycle?.startDay;
+      if (startDay !== undefined)
+        current.cycle = { startDay: Math.round(number(startDay, "Pay period start day", 1, 28)) };
       for (const [section, keys] of Object.entries(allowed))
         for (const key of keys) {
           const v = b[section]?.[key];

@@ -161,6 +161,7 @@ export function professionalTax(slabs, { gross, gender, monthNumber }) {
  */
 export function computePayslip({
   month,
+  periodDays,
   config = DEFAULT_CONFIG,
   lines,
   attendance,
@@ -171,7 +172,7 @@ export function computePayslip({
   lwf = null,
   ytd = {},
 }) {
-  const dim = daysInMonth(month);
+  const dim = periodDays || daysInMonth(month);
   const paidDays = Math.min(Math.max(attendance.paid_days, 0), dim);
   const ratio = paidDays / dim;
   const warnings = [];

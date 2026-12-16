@@ -3,6 +3,7 @@ import { HttpError, clientIp, email, integer, oneOf } from "../http.js";
 import { requireOwned, staffWith } from "../scope.js";
 import { textPdf } from "../text-pdf.js";
 import { HR_ISSUED } from "./documents.js";
+import { can } from "../rbac.js";
 
 // What an ex-employee may download from their private link. HR picks these per exit; the
 // company default applies when HR has not chosen.
@@ -113,17 +114,22 @@ export function registerAlumni(router, app) {
     return send(200, { docs });
   });
   // A new private link (the old one stops working), mailed to the personal email or another.
-  router.post("/api/admin/exits/:id/alumni/link", { perm: "exit.manage" }, async ({ params, companyId, body, send, audit }) => {
+  router.post("/api/admin/exits/:id/alumni/link", { perm: "exit.manage" }, async ({ user, params, companyId, body, send, audit }) => {
     const x = await requireOwned(db, "exits", integer(Number(params.id)), companyId, "exit");
     if (x.status !== "completed") throw new HttpError(409, "The link is available once the exit is complete.");
     const b = await body();
     const row = await db.prepare(`${EXIT} WHERE x.id=?`).get(x.id);
-    const to = b.to ? email(b.to) : row.personal_email;
+    // The link opens pay slips and the settlement, so only payroll may copy it or send it
+    // anywhere but the address the employee gave.
+    const payroll = can(user, "payroll.read");
+    const to = payroll && b.to ? email(b.to) : row.personal_email;
+    if (!payroll && (!to || b.send === false))
+      throw new HttpError(403, "Only payroll staff can copy this link or send it to another address.");
     const { link, expires } = await issueLink(row);
     let mailed = false;
     if (to && b.send !== false) mailed = await mailLink(row, to, link, expires);
     await audit("alumni_link_issued", { id: x.id, employeeId: x.user_id, mailed, to: mailed ? to : null });
-    return send(201, { link, expires_at: expires, mailed, to: mailed ? to : null });
+    return send(201, { link: payroll ? link : null, expires_at: expires, mailed, to: mailed ? to : null });
   });
   async function issueLink(row) {
     const token = randomBytes(32).toString("base64url");

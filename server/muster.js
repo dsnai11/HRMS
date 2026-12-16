@@ -18,10 +18,10 @@ function statusOf({ present, absent, leaveDays }) {
  */
 export async function computeMuster(
   app,
-  { companyId, month, userIds, filters = {} },
+  { companyId, month, userIds, filters = {}, range },
 ) {
   const { db } = app;
-  const { from, to } = monthRange(month);
+  const { from, to } = range ?? monthRange(month);
   const todayStr = app.dayOf(new Date(app.clock()).toISOString());
   const settings = await companySettings(db, companyId);
 
