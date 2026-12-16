@@ -309,7 +309,7 @@ async function registerRows(file) {
     const known = ["PF", "ESI", "Professional Tax"];
     return rows
       .slice(at + 1)
-      .filter((r) => r.cells[col("EMPLOYEE_CODE")] && num(r, "Rate Earning") > 0)
+      .filter((r) => r.cells[col("EMPLOYEE_CODE")] && r.cells[col("State")] && num(r, "Rate Earning") > 0) // no state: the totals row
       .map((r) => ({
         employee_code: r.cells[col("EMPLOYEE_CODE")],
         state: r.cells[col("State")] ?? "",
