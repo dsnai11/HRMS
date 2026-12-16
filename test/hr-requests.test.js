@@ -301,7 +301,7 @@ test("after an exit: settlement mailed after the set days, and a link with only 
   assert.equal((await call(`/alumni/${t2}`)).status, 404);
 });
 
-test("no punch for 3 working days: employee, manager and HR are told once", async (t) => {
+test("no punch for 3 working days: the employee and their upline are told once, nobody else", async (t) => {
   let now = Date.parse("2026-11-12T10:00:00+05:30"); // Thursday
   const db = await openPglite();
   await createAdmin(db, { name: "Admin", email: "admin@example.test", password: "Admin-password-123" });
@@ -314,15 +314,20 @@ test("no punch for 3 working days: employee, manager and HR are told once", asyn
   const add = async (name, mgr = null) =>
     (await db.prepare("INSERT INTO users(company_id,name,email,password_hash,role,employee_code,manager_id,workplace_id,active,date_of_joining,created_at) VALUES(1,?,?,'x','employee',?,?,?,1,'2026-01-01',?) RETURNING id")
       .get(name, `${name.toLowerCase()}@example.test`, `C-${name}`, mgr, site.id, at)).id;
-  const boss = await add("Boss");
+  const chief = await add("Chief");
+  const boss = await add("Boss", chief);
+  // Outside Gone's line: another manager, and an HR user.
+  const other = await add("Other");
+  const hr = await add("Hr");
+  await db.prepare("UPDATE users SET role='hr' WHERE id=?").run(hr);
   const gone = await add("Gone", boss);
   const here = await add("Here", boss);
   const punch = (user, day) =>
     db.prepare("INSERT INTO shifts(user_id,workplace_id,workplace_name,site_latitude,site_longitude,radius,max_accuracy,in_at,in_latitude,in_longitude,in_accuracy,out_at) VALUES(?,?,'Office',26.9,75.8,150,50,?,26.9,75.8,10,?)")
       .run(user, site.id, `${day}T04:00:00.000Z`, `${day}T12:00:00.000Z`);
   // Everyone works up to Saturday 7 Nov (a working day by default). From Monday 9 Nov only "Here" punches; Boss is on leave-free punches too.
-  for (const d of ["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07"]) for (const u of [boss, gone, here]) await punch(u, d);
-  for (const d of ["2026-11-09", "2026-11-10", "2026-11-11"]) for (const u of [boss, here]) await punch(u, d);
+  for (const d of ["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07"]) for (const u of [chief, boss, other, hr, gone, here]) await punch(u, d);
+  for (const d of ["2026-11-09", "2026-11-10", "2026-11-11"]) for (const u of [chief, boss, other, hr, here]) await punch(u, d);
   // Admin is not a test subject: give them punches too.
   for (const d of ["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07", "2026-11-09", "2026-11-10", "2026-11-11"]) await punch(1, d);
   const { sendNoPunchMails } = await import("../server/no-punch-mail.js");
@@ -336,6 +341,8 @@ test("no punch for 3 working days: employee, manager and HR are told once", asyn
   assert.equal(await sendNoPunchMails(app), 1);
   assert.equal((await told(gone)).length, 1);
   assert.match((await told(boss))[0], /Gone .* 3 working days/);
+  assert.match((await told(chief))[0], /Gone .* 3 working days/, "the manager's manager is in the upline");
+  for (const id of [hr, other, 1]) assert.equal((await told(id)).length, 0, "not their downline");
   assert.equal((await told(here)).length, 0);
   assert.equal(await sendNoPunchMails(app), 0, "once per run of missed days");
   // Turned off: nothing.
