@@ -301,7 +301,7 @@ test("after an exit: settlement mailed after the set days, and a link with only 
   assert.equal((await call(`/alumni/${t2}`)).status, 404);
 });
 
-test("no punch for 3 working days: the employee and their upline are told once, nobody else", async (t) => {
+test("no punch for 3 working days: the employee and their direct manager are told once, nobody else", async (t) => {
   let now = Date.parse("2026-11-12T10:00:00+05:30"); // Thursday
   const db = await openPglite();
   await createAdmin(db, { name: "Admin", email: "admin@example.test", password: "Admin-password-123" });
@@ -341,8 +341,7 @@ test("no punch for 3 working days: the employee and their upline are told once, 
   assert.equal(await sendNoPunchMails(app), 1);
   assert.equal((await told(gone)).length, 1);
   assert.match((await told(boss))[0], /Gone .* 3 working days/);
-  assert.match((await told(chief))[0], /Gone .* 3 working days/, "the manager's manager is in the upline");
-  for (const id of [hr, other, 1]) assert.equal((await told(id)).length, 0, "not their downline");
+  for (const id of [chief, hr, other, 1]) assert.equal((await told(id)).length, 0, "only the direct manager");
   assert.equal((await told(here)).length, 0);
   assert.equal(await sendNoPunchMails(app), 0, "once per run of missed days");
   // Turned off: nothing.

@@ -797,7 +797,7 @@ export const GUIDE = [
     who: "HR (leave.manage to change the setting)",
     keywords: "no punch absent absconding not attending missing days mail alert 3 days consecutive",
     steps: [
-      "When someone has no punch for 3 working days in a row (up to yesterday), they and everyone above them in their reporting line (manager, manager’s manager and so on) get a mail and an alert. HR gets it only for people in their own reporting line; the Muster shows everyone.",
+      "When someone has no punch for 3 working days in a row (up to yesterday), they and their direct reporting manager get a mail and an alert. Nobody else does (HR only for people who report to them directly); the Muster shows everyone.",
       "Weekly offs, holidays, approved leave, on duty, work from home, short leave and OD visits do not count as missed days.",
       "To change the number of days, open Administration → Leave & holidays → Calendar & rules and set “Mail … after this many working days with no punch”. 0 turns it off.",
     ],
