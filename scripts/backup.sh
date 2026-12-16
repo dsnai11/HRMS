@@ -9,5 +9,12 @@ set -eu
 : "${DATABASE_URL:?Set DATABASE_URL}"
 dir="${1:-.}"
 file="$dir/hrms-$(date -u +%Y%m%dT%H%M%SZ).sql.gz"
-pg_dump --no-owner --no-privileges "$DATABASE_URL" | gzip > "$file"
+# Dump to a file first: in a pipe, a failed pg_dump would still leave a "successful" empty backup.
+plain="${file%.gz}"
+if ! pg_dump --no-owner --no-privileges "$DATABASE_URL" > "$plain"; then
+  rm -f "$plain"
+  echo "Backup failed: pg_dump could not read the database." >&2
+  exit 1
+fi
+gzip "$plain"
 echo "Wrote $file"

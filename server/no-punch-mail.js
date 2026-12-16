@@ -2,22 +2,11 @@ import { computeMuster } from "./muster.js";
 
 // Someone who has not punched (and has no leave, holiday, weekly off or approved on-duty/work
 // from home) for the company's number of working days in a row, up to yesterday, gets a mail;
-// so does everyone above them in their reporting line. Nobody is mailed about a person outside
-// their own downline (HR included). Each run of missed days is mailed once.
+// so does their direct reporting manager, and nobody else (not HR, not managers higher up).
+// Each run of missed days is mailed once.
 const DAY = 86400000;
 const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
 const LOOKBACK = 31;
-
-// The manager, their manager, and so on. Someone who has left is skipped over, not mailed.
-function uplineOf(people, userId) {
-  const seen = new Set([userId]);
-  const line = [];
-  for (let id = people.get(userId)?.manager_id; id && !seen.has(id); id = people.get(id)?.manager_id) {
-    seen.add(id);
-    if (people.get(id)?.active) line.push(id);
-  }
-  return line;
-}
 
 export async function sendNoPunchMails(app) {
   const { db } = app;
@@ -46,9 +35,6 @@ export async function sendNoPunchMails(app) {
       .prepare(`SELECT user_id,out_at FROM od_visits WHERE user_id IN ${inIds} AND out_at>=?`)
       .all(...ids, new Date(Date.parse(`${from}T00:00:00Z`) - DAY).toISOString()))
       excused.add(`${v.user_id}|${app.dayOf(v.out_at)}`);
-    const people = new Map(
-      (await db.prepare("SELECT id,manager_id,active FROM users WHERE company_id=?").all(c.id)).map((p) => [p.id, p]),
-    );
     for (const [userId, days] of byUser) {
       // Walk back from yesterday over working days: count the run of missed ones.
       days.sort((a, b) => (a.date < b.date ? 1 : -1));
@@ -64,7 +50,7 @@ export async function sendNoPunchMails(app) {
       if (run < c.n) continue;
       const done = await db.prepare("SELECT 1 FROM no_punch_alerts WHERE user_id=? AND streak_from=?").get(userId, start);
       if (done) continue;
-      const u = await db.prepare("SELECT id,name,employee_code FROM users WHERE id=?").get(userId);
+      const u = await db.prepare("SELECT id,name,employee_code,manager_id FROM users WHERE id=?").get(userId);
       const who = `${u.name}${u.employee_code ? ` (${u.employee_code})` : ""}`;
       await db
         .prepare("INSERT INTO no_punch_alerts(user_id,streak_from,days,created_at) VALUES(?,?,?,?) ON CONFLICT DO NOTHING")
@@ -77,9 +63,12 @@ export async function sendNoPunchMails(app) {
         link: "attendance",
         email: true,
       });
-      const upline = uplineOf(people, u.id);
-      if (upline.length)
-        await app.notify(upline, {
+      // Someone who has left (inactive) is not mailed.
+      const manager = u.manager_id && u.manager_id !== u.id
+        ? await db.prepare("SELECT id FROM users WHERE id=? AND company_id=? AND active=1").get(u.manager_id, c.id)
+        : null;
+      if (manager)
+        await app.notify([manager.id], {
           companyId: c.id,
           kind: "attendance",
           title: `${who}: no attendance for ${run} working days`,
