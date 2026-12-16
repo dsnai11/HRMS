@@ -305,7 +305,7 @@ async function registerRows(file) {
     const num = (r, name) => Number(String(r.cells[col(name)] ?? "").replaceAll(",", "")) || 0;
     // Earnings with no rate (incentives, arrears, fuel) are the month's variable pay.
     const rated = new Set(rateCols.map(([h]) => h.replace(/_rate$/, "")));
-    const variable = head.slice(col("Rate Earning") + 1, col("Actual Earning")).filter((h) => !rated.has(h));
+    const variable = head.slice(col("Rate Earning") + 1, col("Actual Earning")).filter((h) => !rated.has(h) && h !== "Arrear");
     const known = ["PF", "ESI", "Professional Tax"];
     return rows
       .slice(at + 1)
@@ -317,6 +317,7 @@ async function registerRows(file) {
         pay_days: num(r, "Pay Days"),
         rates: Object.fromEntries(rateCols.map(([h, i]) => [h.replace(/_rate$/, ""), r.cells[i] ?? ""])),
         variable: variable.reduce((sum, name) => sum + num(r, name), 0),
+        arrear: col("Arrear") < 0 ? 0 : num(r, "Arrear"),
         other_deductions: num(r, "Total Deduction") - known.reduce((sum, name) => sum + num(r, name), 0),
         earnings: num(r, "Actual Earning"),
         pf: num(r, "PF"),

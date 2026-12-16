@@ -56,6 +56,8 @@ export function registerPayrollCompare(router, app) {
         attendance: { paid_days: amount(r.pay_days) },
         adjustments: [
           { kind: "earning", name: "Variable pay", amount: amount(r.variable), taxable: true },
+          // The old payroll takes PF on arrears in the month it pays them.
+          { kind: "earning", name: "Arrear", amount: amount(r.arrear), taxable: true, pf_wage: true },
           // Deductions HRMS does not work out (insurance, advances, income tax) pass through.
           { kind: "deduction", name: "Other deductions", amount: amount(r.other_deductions), taxable: false },
         ],

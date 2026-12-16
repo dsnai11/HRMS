@@ -134,7 +134,7 @@ export function registerPayrollSetup(router, app) {
       const allowed = {
         pf: ["enabled", "restrictToCeiling", "applyWageCode50Rule"],
         esi: ["enabled", "includeVariablePay"],
-        pt: ["enabled"],
+        pt: ["enabled", "excludeVariablePay"],
         tds: ["enabled"],
         approval: ["separateApprover"],
       };
