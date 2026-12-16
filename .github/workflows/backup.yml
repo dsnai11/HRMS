@@ -1,9 +1,10 @@
 name: Database backup
 # Daily encrypted backup of the production database, kept for 14 days as a workflow artifact.
-# Needs two repository secrets (Settings > Secrets and variables > Actions):
-#   DATABASE_URL        the Neon (or other PostgreSQL) connection string
+# Needs three repository secrets (Settings > Secrets and variables > Actions):
+#   RESTORE_DB_HOST      the Railway database's TCP proxy, host:port
+#   RESTORE_DB_PASSWORD  its postgres password
 #   BACKUP_PASSPHRASE   a long passphrase used to encrypt the file; keep a copy somewhere safe
-# Without both, the job exits quietly. Restore steps are in docs/OPERATIONS.md.
+# Without them the job fails, so that a missing backup is noticed. Restore steps are in docs/OPERATIONS.md.
 on:
   schedule:
     - cron: "17 20 * * *"
@@ -13,17 +14,20 @@ jobs:
   backup:
     runs-on: ubuntu-latest
     env:
-      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      # The database is in Railway; it is reached through its TCP proxy.
+      DB_HOST: ${{ secrets.RESTORE_DB_HOST }}
+      PGPASSWORD: ${{ secrets.RESTORE_DB_PASSWORD }}
       BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
     steps:
       - uses: actions/checkout@v4
       - name: Check configuration
         id: cfg
         run: |
-          if [ -z "$DATABASE_URL" ] || [ -z "$BACKUP_PASSPHRASE" ]; then
-            echo "DATABASE_URL or BACKUP_PASSPHRASE is not set; skipping."
-            echo "go=false" >> "$GITHUB_OUTPUT"
+          if [ -z "$DB_HOST" ] || [ -z "$PGPASSWORD" ] || [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "A database secret or BACKUP_PASSPHRASE is not set."
+            exit 1
           else
+            echo "DATABASE_URL=postgresql://postgres@$DB_HOST/railway" >> "$GITHUB_ENV"
             echo "go=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Install PostgreSQL 18 client

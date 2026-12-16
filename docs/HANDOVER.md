@@ -14,7 +14,7 @@ An HRMS for Laxmi India Finance Ltd. (NBFC, head office Jaipur, 180+ branches): 
 | Live portal | https://hrms-production-cd71df61.up.railway.app (Railway project **laxmi-hrms**, service **hrms**, workspace "dsnai11's Projects" on the **Pro** plan, region US East (Virginia), next to the database; every merge to `main` deploys). Live there since 5 Dec 2026. |
 | Old address (forwarder) | https://hrms-hfsr.onrender.com (Render service **HRMS**, id `srv-db940gu7bikc73djse2g`, free instance) runs with `RELAY_TO=https://hrms-production-cd71df61.up.railway.app`: no data, no jobs; phone API calls are forwarded and browser pages redirected to Railway. **Keep it until every phone has the new app build** (built with the Railway address), then suspend or delete it. |
 | Health check | https://hrms-production-cd71df61.up.railway.app/health → `{"ok":true}` (the old address answers `{"ok":true,"relay":…}`) |
-| Database | Neon project `square-frog-78622540` (Postgres, AWS us-east-2, free plan: 1 GB, 6-hour history) |
+| Database | PostgreSQL 18, service **Postgres** in the same Railway project (moved from Neon on 16 December 2026 after Neon's free quota ran out) |
 | Tests on GitHub | Action **Validate HRMS** (`.github/workflows/ci.yml`) on every push and pull request |
 | Phone builds | Action **Build mobile apps** (`build-mobile.yml`): unsigned Android APK and iPhone IPA as downloadable artifacts |
 | Nightly backups | Action **backup.yml**: encrypted database dump kept 14 days as an artifact (working since 26 Nov) |
@@ -31,7 +31,7 @@ Nothing here is stored in the repository. Hand each one over deliberately.
 | **GitHub** `dsnai11/HRMS` | Add the new person as a collaborator (Settings → Collaborators), or transfer the repository to the company's GitHub organisation. Repository **secrets** (`DATABASE_URL`, `BACKUP_PASSPHRASE`) stay with the repo. Actions billing must stay valid or tests, phone builds and backups stop (this happened 15–26 Nov). |
 | **Railway** (workspace "dsnai11's Projects", Pro) | The live site. Invite the new person to the workspace, or move the project to a company workspace. Environment variables live here (section 5). Billing must stay valid or the site stops. |
 | **Render** (workspace "My Workspace") | Only the old-address forwarder (section 1); delete it once all phones run the new app build. |
-| **Neon** project `square-frog-78622540` | Invite the new person, or transfer the project to a company Neon account. |
+| **Neon** project `square-frog-78622540` | Old database, no longer used since 16 December 2026. Keep for a short while (it holds entries made after the 15 December backup), then delete. |
 | **`DATA_ENCRYPTION_KEY`** (on Railway; the same value is still on Render) | Copy it into the company password manager. It encrypts PAN, UAN, ESI number, bank details and two-factor secrets. **If lost, that data cannot be recovered. Never change it casually.** |
 | **Backup passphrase** | Was generated into `MY HRMS/backup-passphrase-KEEP-SAFE.txt` (outside the repo). Move it into the password manager, then delete the file. Without it the nightly backups cannot be opened. |
 | **Company mailbox** used for email | Whoever owns `hrms@…` (or the mailbox in `SMTP_USER`) keeps the password; it is typed only into Railway (and was on Render). |
@@ -57,7 +57,7 @@ Nothing here is stored in the repository. Hand each one over deliberately.
    npm start                   # http://localhost:3000
    npm test                    # about 200 tests in 65 files, about 3 minutes; only push on "fail 0"
    ```
-   Without `DATABASE_URL` the data lives in `./data/pglite`. **Never point a local copy at the live Neon database** unless you mean to change real data.
+   Without `DATABASE_URL` the data lives in `./data/pglite`. **Never point a local copy at the live database** unless you mean to change real data.
 4. **Phone app** (`mobile/`): before committing run `npx tsc --noEmit` and `npx eslint src`; add packages only with `npx expo install`. The app cannot run in a plain browser (maps); test it through the APK/IPA builds or Expo Go with the iOS simulator.
 5. **Files that are not in git** (copy only if needed, keep them private):
    - `.env` (local settings; never commit).
@@ -108,7 +108,7 @@ docs/                      OPERATIONS, PILOT, ROADMAP, COMPARISON, PROPOSAL-MATC
 
 | Variable | State on 28 Nov | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | set | Neon connection string |
+| `DATABASE_URL` | set | `${{Postgres.DATABASE_URL}}` (the Railway database) |
 | `DATA_ENCRYPTION_KEY` | set | encrypts sensitive fields. **Back it up (section 2).** |
 | `APP_URL`, `PUBLIC_URL` | set (the Railway address) | links in emails, password reset, careers and apply links |
 | `COMPANY_NAME`, `REPORT_TIMEZONE`, `NODE_ENV`, `REQUIRE_POSTGRES` | set | defaults |
@@ -242,7 +242,7 @@ The phone app's server address is the GitHub Actions variable `EXPO_PUBLIC_API_U
 - Form 16 is the TRACES-signed PDF uploaded by payroll; the HRMS does not generate it.
 - The ATS score is a guide built from text matching (skills, key words, degree level, experience), not a judgement; HR decides.
 - People count against the branch they are in today in cost and budget reports.
-- Limits: Neon free plan has 1 GB and 6-hour history (hence the nightly backup). Railway Pro does not sleep, so the timed jobs (morning messages, 12:30 report, reminders) run on time.
+- The nightly GitHub backup reaches the database through Railway's TCP proxy (secrets `RESTORE_DB_HOST`, `RESTORE_DB_PASSWORD`); keep the proxy on. Railway also backs up the database volume daily, weekly and monthly.
 
 ---
 
