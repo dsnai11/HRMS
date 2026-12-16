@@ -1,0 +1,51 @@
+name: Restore backup into Railway (one time)
+# Loads the encrypted backup of 15 December 2026 into the new Railway database.
+# Needs the secret RESTORE_DATABASE_URL (Railway Postgres, DATABASE_PUBLIC_URL).
+# Delete this branch once the move is done.
+on:
+  push:
+    branches: [claude/restore-db]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    env:
+      TARGET: ${{ secrets.RESTORE_DATABASE_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      GH_TOKEN: ${{ github.token }}
+      BACKUP_RUN: "49569750399"
+    steps:
+      - name: Check configuration
+        run: |
+          [ -n "$TARGET" ] || { echo "Add the repository secret RESTORE_DATABASE_URL, then re-run this job."; exit 1; }
+          [ -n "$BACKUP_PASSPHRASE" ] || { echo "BACKUP_PASSPHRASE is not set."; exit 1; }
+      - name: Install PostgreSQL 18 client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-18
+      - name: Download and decrypt the backup
+        run: |
+          gh run download "$BACKUP_RUN" --repo "$GITHUB_REPOSITORY" -n hrms-backup -D backup
+          f=$(find backup -name '*.enc' | head -1)
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in "$f" -out backup.sql.gz
+          gzip -t backup.sql.gz
+      - name: Restore (only into an empty database)
+        run: |
+          PSQL=/usr/lib/postgresql/18/bin/psql
+          has=$($PSQL "$TARGET" -Atc "SELECT to_regclass('public.users') IS NOT NULL")
+          [ "$has" = "f" ] || { echo "The target already has HRMS tables; nothing was changed."; exit 1; }
+          # The logs of this repository are public: show only the error line, never any data.
+          if ! gunzip -c backup.sql.gz | $PSQL "$TARGET" -q -v ON_ERROR_STOP=1 --single-transaction > /dev/null 2> errors.txt; then
+            grep -m3 'ERROR:' errors.txt | sed 's/"[^"]*"/"..."/g'; echo "Restore failed; nothing was changed."; exit 1
+          fi
+      - name: Check that data arrived
+        run: |
+          ok=$(/usr/lib/postgresql/18/bin/psql "$TARGET" -Atc "SELECT (SELECT COUNT(*) FROM users)>1 AND (SELECT COUNT(*) FROM shifts)>0 AND (SELECT COUNT(*) FROM schema_migrations)>0")
+          [ "$ok" = "t" ] && echo "Restore complete: users, punches and migrations are present."
+      - name: Remove the decrypted copy
+        if: always()
+        run: rm -rf backup backup.sql.gz errors.txt
