@@ -1,10 +1,10 @@
 name: Database backup
 # Daily encrypted backup of the production database, kept for 14 days as a workflow artifact.
-# Needs two repository secrets (Settings > Secrets and variables > Actions):
+# Needs three repository secrets (Settings > Secrets and variables > Actions):
 #   RESTORE_DB_HOST      the Railway database's TCP proxy, host:port
 #   RESTORE_DB_PASSWORD  its postgres password
 #   BACKUP_PASSPHRASE   a long passphrase used to encrypt the file; keep a copy somewhere safe
-# Without both, the job exits quietly. Restore steps are in docs/OPERATIONS.md.
+# Without them the job fails, so that a missing backup is noticed. Restore steps are in docs/OPERATIONS.md.
 on:
   schedule:
     - cron: "17 20 * * *"
