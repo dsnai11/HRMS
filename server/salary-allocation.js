@@ -19,6 +19,7 @@
 // were calculated.
 import { HttpError, csvCell, optionalString } from "./http.js";
 import { inBranchScope } from "./scope.js";
+import { can } from "./rbac.js";
 
 const monthRe = /^\d{4}-(0[1-9]|1[0-2])$/;
 const lastDay = (month) => {
@@ -447,11 +448,18 @@ export function registerSalaryAllocation(router, app, env = process.env) {
     };
   }
 
-  router.get("/api/admin/salary-allocation", { perm: "budget.read" }, async ({ user, companyId, query, send }) =>
+  // Individual salaries (and branch totals that would give them away) are for payroll only.
+  const salaryRoute = (method, path, options, handler) =>
+    router[method](path, options, async (ctx) => {
+      if (!can(ctx.user, "payroll.read")) throw new HttpError(403, "Salaries are visible to payroll staff only.");
+      return handler(ctx);
+    });
+
+  salaryRoute("get", "/api/admin/salary-allocation", { perm: "budget.read" }, async ({ user, companyId, query, send }) =>
     send(200, await view(user, companyId, monthOf(query.get("month")))),
   );
 
-  router.get("/api/admin/salary-allocation/branch/:id", { perm: "budget.read" }, async ({ user, companyId, params, query, send }) => {
+  salaryRoute("get", "/api/admin/salary-allocation/branch/:id", { perm: "budget.read" }, async ({ user, companyId, params, query, send }) => {
     const month = monthOf(query.get("month"));
     const branchId = Number(params.id);
     const branch = await db.prepare("SELECT id,name FROM branches WHERE id=? AND company_id=?").get(branchId, companyId);
@@ -468,7 +476,7 @@ export function registerSalaryAllocation(router, app, env = process.env) {
     send(200, { month, branch, people: people.map((p) => ({ ...p, branches: Number(p.branches), salary: Number(p.salary) })) });
   });
 
-  router.get("/api/admin/salary-allocation/export", { perm: "budget.read" }, async ({ user, companyId, query, res, headers }) => {
+  salaryRoute("get", "/api/admin/salary-allocation/export", { perm: "budget.read" }, async ({ user, companyId, query, res, headers }) => {
     const month = monthOf(query.get("month"));
     const v = await view(user, companyId, month);
     const allowed = new Set(v.branches.map((b) => b.id));
@@ -495,7 +503,7 @@ export function registerSalaryAllocation(router, app, env = process.env) {
     res.end("﻿" + lines.join("\r\n"));
   });
 
-  router.post("/api/admin/salary-allocation/recalculate", { perm: "budget.manage" }, async ({ companyId, body, send, audit }) => {
+  salaryRoute("post", "/api/admin/salary-allocation/recalculate", { perm: "budget.manage" }, async ({ companyId, body, send, audit }) => {
     const b = await body();
     const month = monthOf(b.month);
     if (env.AUM_FEED_URL)
@@ -509,7 +517,7 @@ export function registerSalaryAllocation(router, app, env = process.env) {
     send(200, r);
   });
 
-  router.post("/api/admin/salary-allocation/sheet", { perm: "budget.manage" }, async ({ companyId, body, send, audit }) => {
+  salaryRoute("post", "/api/admin/salary-allocation/sheet", { perm: "budget.manage" }, async ({ companyId, body, send, audit }) => {
     const b = await body(4_000_000);
     const r = await importSheet(app, companyId, {
       header: b.header,

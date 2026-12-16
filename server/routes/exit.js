@@ -17,6 +17,7 @@ import { exitLetter } from "../letters.js";
 import { textPdf } from "../text-pdf.js";
 import { loadConfig } from "./payroll-setup.js";
 import { moveTeam, personByCode } from "../team-move.js";
+import { payMonthOf } from "../calendar.js";
 
 const KINDS = [
   "resignation",
@@ -386,7 +387,7 @@ export function registerExit(router, app) {
   router.get(
     "/api/admin/exits/:id",
     { perm: "exit.manage" },
-    async ({ params, companyId, send }) => {
+    async ({ user, params, companyId, send }) => {
       const x = await owned("exits", params.id, companyId, "exit");
       const settlement = await db
         .prepare(
@@ -409,9 +410,12 @@ export function registerExit(router, app) {
         handover_name: x.handover_to
           ? (await db.prepare("SELECT name FROM users WHERE id=?").get(x.handover_to))?.name
           : null,
-        settlement: settlement
-          ? { ...settlement, data: JSON.parse(settlement.data) }
-          : null,
+        // The amounts are for payroll only; others just see that it has been posted.
+        settlement: !settlement
+          ? null
+          : can(user, "payroll.read")
+            ? { ...settlement, data: JSON.parse(settlement.data) }
+            : { pay_in_month: settlement.pay_in_month, hidden: true },
       });
     },
   );
@@ -794,10 +798,12 @@ export function registerExit(router, app) {
     };
   }
   const payInFor = async (x, b, companyId) => {
-    const m = b.pay_in_month ?? monthOf(x.last_working_day);
+    // With a mid-month pay period, a last day after the cut-off is paid the next month.
+    const first = payMonthOf(x.last_working_day, (await loadConfig(db, companyId)).cycle.startDay);
+    const m = b.pay_in_month ?? first;
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(m))
       throw new HttpError(400, "Choose a month like 2026-11.");
-    if (m < monthOf(x.last_working_day))
+    if (m < first)
       throw new HttpError(400, "Pay in the last month of service or later.");
     if (await monthLocked(companyId, m))
       throw new HttpError(

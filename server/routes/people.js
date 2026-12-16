@@ -297,8 +297,8 @@ export function registerPeople(router, app) {
     const pdf = textPdf({ heading: company.name, ...letter });
     const file = `${letter.title} ${c.effective_date}`.replace(/[\\/\r\n"]/g, "_").slice(0, 120);
     await db
-      .prepare("INSERT INTO documents(company_id,user_id,kind,name,mime,size,data,uploaded_by,created_at) VALUES(?,?,'hr_document',?,'application/pdf',?,?,NULL,?)")
-      .run(c.company_id, person.id, file, pdf.length, await app.blobs.put(pdf.toString("base64"), "documents"), nowIso());
+      .prepare("INSERT INTO documents(company_id,user_id,kind,name,mime,size,data,uploaded_by,created_at,salary) VALUES(?,?,'hr_document',?,'application/pdf',?,?,NULL,?,?)")
+      .run(c.company_id, person.id, file, pdf.length, await app.blobs.put(pdf.toString("base64"), "documents"), nowIso(), c.kind === "increment" ? 1 : 0);
     const to = (await db.prepare("SELECT email FROM users WHERE id=?").get(person.id))?.email;
     if (to)
       await app.notify.mail(
@@ -363,11 +363,9 @@ export function registerPeople(router, app) {
   router.get(
     "/api/admin/changes",
     { perm: "changes.manage" },
-    async ({ companyId, query, send }) => {
+    async ({ user, companyId, query, send }) => {
       const status = query.get("status");
-      return send(
-        200,
-        await db
+      const rows = await db
           .prepare(
             `${CHANGE} WHERE c.company_id=? ${status ? "AND c.status=?" : ""} ORDER BY c.effective_date DESC,c.id DESC LIMIT 300`,
           )
@@ -378,7 +376,16 @@ export function registerPeople(router, app) {
                   oneOf(status, "Status", ["pending", "applied", "cancelled"]),
                 ]
               : [companyId]),
-          ),
+        );
+      if (can(user, "payroll.read")) return send(200, rows);
+      // Pay before and after an increment is for payroll only.
+      return send(
+        200,
+        rows.map(({ monthly_gross, previous, ...row }) => {
+          const before = previous ? JSON.parse(previous) : null;
+          if (before) delete before.monthly_gross;
+          return { ...row, previous: before && JSON.stringify(before) };
+        }),
       );
     },
   );
@@ -391,6 +398,8 @@ export function registerPeople(router, app) {
       if (person.role === "super_admin" || !person.active)
         throw new HttpError(400, "Choose an active employee.");
       const kind = oneOf(b.kind, "Type", CHANGE_KINDS);
+      if (kind === "increment" && !can(user, "payroll.manage"))
+        throw new HttpError(403, "Only payroll staff can record a salary increment.");
       const effective = isoDate(b.effective_date, "Effective date");
       if (!effective) throw new HttpError(400, "Effective date is required.");
       const ref = async (table, key, label) => {
@@ -499,8 +508,10 @@ export function registerPeople(router, app) {
   router.get(
     "/api/admin/changes/:id/letter",
     { perm: "changes.manage" },
-    async ({ params, companyId, send }) => {
+    async ({ user, params, companyId, send }) => {
       const c = await owned("employee_changes", params.id, companyId, "change");
+      if (c.kind === "increment" && !can(user, "payroll.read"))
+        throw new HttpError(403, "Salary letters are visible to payroll staff only.");
       const row = await db.prepare(`${CHANGE} WHERE c.id=?`).get(c.id);
       const company = await db
         .prepare("SELECT name FROM companies WHERE id=?")

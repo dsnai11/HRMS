@@ -336,6 +336,9 @@ test("a candidate moves from opening to hired employee with an onboarding checkl
     409,
     "only once",
   );
+  // Once hired, the offered pay is the employee's salary: HR sees the offer without the amount.
+  assert.equal((await call(`/admin/candidates/${id}`, undefined, hr)).data.offers[0].monthly_gross, null);
+  assert.equal((await call(`/admin/offers/${offer.data.id}/letter`, undefined, hr)).status, 403);
   const open = (await call("/admin/openings", undefined, hr)).data[0];
   assert.deepEqual([open.candidates, open.filled, open.in_process], [1, 1, 0]);
 

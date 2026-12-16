@@ -49,6 +49,7 @@ export async function computeArrears(
       .reduce((s, e) => s + e.amount, 0);
     const slip = computePayslip({
       month: item.month,
+      periodDays: old.days_in_month,
       config: quiet,
       lines,
       attendance: { paid_days: old.paid_days },

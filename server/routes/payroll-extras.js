@@ -514,7 +514,7 @@ export function registerPayrollExtras(router, app) {
       rec.months.push({
         wages,
         paid_days: it.paid_days,
-        days_in_month: daysInMonth(it.month),
+        days_in_month: d.days_in_month || daysInMonth(it.month),
       });
       by.set(it.user_id, rec);
     }

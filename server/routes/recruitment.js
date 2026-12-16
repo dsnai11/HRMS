@@ -498,7 +498,7 @@ export function registerRecruitment(router, app) {
   router.get(
     "/api/admin/candidates/:id",
     { perm: "recruitment.manage" },
-    async ({ params, companyId, send }) => {
+    async ({ user, params, companyId, send }) => {
       const c = await owned("candidates", params.id, companyId, "candidate");
       return send(200, {
         ...(await db.prepare(`${CAND} WHERE c.id=?`).get(c.id)),
@@ -512,9 +512,10 @@ export function registerRecruitment(router, app) {
             "SELECT i.*,u.name interviewer_name FROM interviews i JOIN users u ON u.id=i.interviewer_id WHERE i.candidate_id=? ORDER BY i.scheduled_at",
           )
           .all(c.id),
-        offers: await db
-          .prepare("SELECT * FROM offers WHERE candidate_id=? ORDER BY id DESC")
-          .all(c.id),
+        // Once hired, the offered pay is the employee's salary: payroll only.
+        offers: (
+          await db.prepare("SELECT * FROM offers WHERE candidate_id=? ORDER BY id DESC").all(c.id)
+        ).map((o) => (c.user_id && !can(user, "payroll.read") ? { ...o, monthly_gross: null, ctc_breakup: null } : o)),
       });
     },
   );
@@ -960,11 +961,13 @@ export function registerRecruitment(router, app) {
   router.get(
     "/api/admin/offers/:id/letter",
     { perm: "recruitment.manage" },
-    async ({ params, companyId, send }) => {
+    async ({ user, params, companyId, send }) => {
       const o = await owned("offers", params.id, companyId, "offer");
       const candidate = await db
         .prepare("SELECT * FROM candidates WHERE id=?")
         .get(o.candidate_id);
+      if (candidate.user_id && !can(user, "payroll.read"))
+        throw new HttpError(403, "This person is now an employee; their pay is visible to payroll only.");
       const company = await db
         .prepare("SELECT name FROM companies WHERE id=?")
         .get(companyId);

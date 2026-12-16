@@ -1,3 +1,4 @@
+import { salaryHidden } from "./documents.js";
 import { randomBytes } from "node:crypto";
 import { HttpError, integer, oneOf } from "../http.js";
 import { can } from "../rbac.js";
@@ -29,7 +30,7 @@ export function registerDownloadLinks(router, app) {
         d.user_id === user.id ||
         can(user, "employees.write") ||
         (leave && (await mayDecide(app, user, leave.user_id)));
-      return allowed ? { mime: d.mime, name: d.name, data: d.data } : null;
+      return allowed && !salaryHidden(user, d) ? { mime: d.mime, name: d.name, data: d.data } : null;
     }
     // A file in a chat with a candidate: its recruiter, or someone who sees every chat.
     if (kind === "candidate_chat_file") {

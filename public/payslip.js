@@ -99,7 +99,7 @@ function inWords(n) {
   slip.innerHTML = `<article class="slip"><header><div><img class="page-logo" src="/brand/logo.png" alt=""><h1>${esc(d.company || "")}</h1><p>Payslip for ${monthLabel(d.month)}</p></div><button class="no-print" id="print">Print / save as PDF</button></header>
     <table class="meta"><tr><td>Employee</td><td><strong>${esc(d.employee.name)}</strong></td><td>Employee code</td><td>${esc(d.employee.employee_code || "—")}</td></tr>
     <tr><td>Department</td><td>${esc(d.employee.department || "—")}</td><td>Designation</td><td>${esc(d.employee.designation || "—")}</td></tr>
-    <tr><td>Days in month</td><td>${d.days_in_month}</td><td>Paid days</td><td>${d.paid_days}${d.lop_days ? ` (loss of pay ${d.lop_days})` : ""}</td></tr></table>
+    <tr><td>${d.period && d.period.from.slice(0, 7) !== d.period.to.slice(0, 7) ? `Days, ${d.period.from.split("-").reverse().join("-")} to ${d.period.to.split("-").reverse().join("-")}` : "Days in month"}</td><td>${d.days_in_month}</td><td>Paid days</td><td>${d.paid_days}${d.lop_days ? ` (loss of pay ${d.lop_days})` : ""}</td></tr></table>
     <div class="cols"><table><thead><tr><th>Earnings</th><th class="num">Amount</th></tr></thead><tbody>${rows(d.earnings)}</tbody><tfoot><tr><td>Gross earnings</td><td class="num">${inr(d.gross_earnings)}</td></tr></tfoot></table>
     <table><thead><tr><th>Deductions</th><th class="num">Amount</th></tr></thead><tbody>${rows(d.deductions) || '<tr><td colspan="2">None</td></tr>'}</tbody><tfoot><tr><td>Total deductions</td><td class="num">${inr(d.total_deductions)}</td></tr></tfoot></table></div>
     <p class="net"><span>Net pay</span><strong>${inr(d.net_pay)}</strong></p><p class="words">Rupees ${esc(inWords(d.net_pay))} only</p>

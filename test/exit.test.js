@@ -305,6 +305,12 @@ test("an exit runs from resignation to settlement, clearance and letters", async
   const el = (await call("/leave/balances", undefined, emp)).data[0];
   assert.equal(el.balance, 2, "24 accrued by December less the 22 encashed");
 
+  // HR without payroll rights sees that it is posted, not the amounts, and cannot take the
+  // ex-employee link that would open them.
+  const forHr = (await call(`/admin/exits/${exit.id}`, undefined, hr)).data;
+  assert.equal(forHr.settlement.hidden, true);
+  assert.equal(forHr.settlement.data, undefined);
+
   // The final run pays salary only up to the last working day, the settlement lines and the loan.
   const created = await call("/admin/payroll/runs", { month: "2026-11" }, pay);
   const run = created.data.id;

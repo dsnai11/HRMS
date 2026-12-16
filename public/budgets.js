@@ -42,7 +42,7 @@ async function budgetsPage(id) {
   const plan = await api(`/admin/budgets${budgetFy ? `?fy=${budgetFy}` : ""}`);
   if (id !== renderId) return;
   budgetFy = plan.fy;
-  const tabs = Object.entries(BUDGET_TABS).filter(([k]) => k !== "setup" || has("budget.manage") || has("org.manage"));
+  const tabs = Object.entries(BUDGET_TABS).filter(([k]) => (k !== "setup" || has("budget.manage") || has("org.manage")) && (k !== "allocation" || has("payroll.read")));
   if (!tabs.some(([k]) => k === budgetTab)) budgetTab = "overview";
   const years = [plan.current_fy - 2, plan.current_fy - 1, plan.current_fy, plan.current_fy + 1];
   if (!years.includes(plan.fy)) years.push(plan.fy);
