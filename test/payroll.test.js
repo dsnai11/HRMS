@@ -1987,4 +1987,8 @@ test("comparing another payroll's month with these rules saves nothing", async (
   assert.deepEqual([r.compared, r.different, r.match.pf, r.match.net], [2, 1, 1, 1], JSON.stringify(r));
   assert.deepEqual(r.differences[0].off, ["pf", "net"]);
   assert.equal(Number((await db.prepare("SELECT COUNT(*) n FROM employee_salaries").get()).n), 0);
+  // With the company's share in the report, that is compared as well.
+  const full = { ...row, employer_esi: 0, employer_pf: 550, eps: 1250, edli: 75, pf_admin: 75 };
+  const e = (await call("/admin/payroll/compare", { month: "2026-11", rows: [full] }, pay)).data;
+  assert.deepEqual([e.different, e.match.employer_pf, e.match.eps, e.match.edli, e.match.pf_admin, e.match.employer_esi], [0, 1, 1, 1, 1, 1], JSON.stringify(e));
 });

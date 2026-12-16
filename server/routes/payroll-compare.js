@@ -11,6 +11,8 @@ const amount = (v) => {
   return Number.isFinite(n) ? n : 0;
 };
 const PARTS = ["earnings", "pf", "esi", "pt", "net"];
+// The company's own share, compared when the report carries it.
+const EMPLOYER_PARTS = ["employer_esi", "employer_pf", "eps", "edli", "pf_admin"];
 
 export function registerPayrollCompare(router, app) {
   const { db } = app;
@@ -30,7 +32,8 @@ export function registerPayrollCompare(router, app) {
         c,
       ]),
     );
-    const match = Object.fromEntries(PARTS.map((p) => [p, 0]));
+    const parts = b.rows[0]?.employer_pf === undefined ? PARTS : [...PARTS, ...EMPLOYER_PARTS];
+    const match = Object.fromEntries(parts.map((p) => [p, 0]));
     const statesWithoutSlabs = new Set();
     const differences = [];
     for (const r of b.rows) {
@@ -46,7 +49,7 @@ export function registerPayrollCompare(router, app) {
         }));
       const state = String(r.state ?? "").trim().toLowerCase();
       const mine = slabs.filter((s) => s.state.toLowerCase() === state);
-      const theirs = Object.fromEntries(PARTS.map((p) => [p, amount(r[p])]));
+      const theirs = Object.fromEntries(parts.map((p) => [p, amount(r[p])]));
       if (!mine.length && theirs.pt) statesWithoutSlabs.add(r.state);
       const slip = computePayslip({
         month: b.month,
@@ -73,9 +76,14 @@ export function registerPayrollCompare(router, app) {
         esi: slip.esi?.employee ?? 0,
         pt: slip.professional_tax,
         net: slip.net_pay,
+        employer_esi: slip.esi?.employer ?? 0,
+        employer_pf: slip.pf?.employerEpf ?? 0,
+        eps: slip.pf?.employerEps ?? 0,
+        edli: slip.pf?.edli ?? 0,
+        pf_admin: slip.pf?.admin ?? 0,
       };
-      const off = PARTS.filter((p) => Math.abs(ours[p] - theirs[p]) > 1);
-      for (const p of PARTS) if (!off.includes(p)) match[p]++;
+      const off = parts.filter((p) => Math.abs(ours[p] - theirs[p]) > 1);
+      for (const p of parts) if (!off.includes(p)) match[p]++;
       if (off.length) differences.push({ code: String(r.employee_code ?? ""), off, theirs, ours });
     }
     await audit("payroll_compared", { month: b.month, rows: b.rows.length, different: differences.length });

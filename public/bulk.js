@@ -324,15 +324,25 @@ async function registerRows(file) {
         esi: num(r, "ESI"),
         pt: num(r, "Professional Tax"),
         net: num(r, "Net Pay"),
+        // Only the report "with Employer Contribution" has the company's share.
+        ...(col("Employer PF Part") < 0
+          ? {}
+          : {
+              employer_esi: num(r, "Employer ESI"),
+              employer_pf: num(r, "Employer PF Part"),
+              eps: num(r, "Employer EPS"),
+              edli: num(r, "EDLI"),
+              pf_admin: num(r, "PF Admin Charges"),
+            }),
       }));
   }
   throw new Error("This is not the Employee Salary report (.xlsx).");
 }
-const COMPARE_PARTS = { earnings: "Earnings", pf: "PF", esi: "ESI", pt: "Professional tax", net: "Net pay" };
+const COMPARE_PARTS = { earnings: "Earnings", pf: "PF", esi: "ESI", pt: "Professional tax", net: "Net pay", employer_esi: "Company ESI", employer_pf: "Company PF", eps: "Company pension (EPS)", edli: "EDLI insurance", pf_admin: "PF admin charges" };
 function compareCard(tab) {
   const card = document.createElement("div");
   card.className = "card";
-  card.innerHTML = `<div class="card-head"><div><h2>Compare with the old payroll</h2><p class="muted">Choose its "Employee Salary" report (.xlsx) for one month. HRMS works the same month out with its own rules and lists the differences. Nothing is saved.</p></div><div class="actions"><label>Pay month<input type="month" id="cmp-month" value="${today().slice(0, 7)}"></label><button id="cmp-choose">Choose the report</button></div></div><input type="file" id="cmp-file" accept=".xlsx" hidden>`;
+  card.innerHTML = `<div class="card-head"><div><h2>Compare with the old payroll</h2><p class="muted">Choose its "Employee Salary" report (.xlsx) for one month, or "Salary Report With Employer Contribution" to check the company's share too. HRMS works the same month out with its own rules and lists the differences. Nothing is saved.</p></div><div class="actions"><label>Pay month<input type="month" id="cmp-month" value="${today().slice(0, 7)}"></label><button id="cmp-choose">Choose the report</button></div></div><input type="file" id="cmp-file" accept=".xlsx" hidden>`;
   tab.append(card);
   const file = card.querySelector("#cmp-file");
   card.querySelector("#cmp-choose").onclick = () => file.click();
@@ -348,13 +358,14 @@ function compareCard(tab) {
         const part = await api("/admin/payroll/compare", { month, rows: rows.slice(i, i + 400) });
         total.compared += part.compared;
         total.different += part.different;
-        for (const k of Object.keys(COMPARE_PARTS)) total.match[k] = (total.match[k] ?? 0) + part.match[k];
+        for (const k of Object.keys(part.match)) total.match[k] = (total.match[k] ?? 0) + part.match[k];
         total.differences.push(...part.differences);
         part.statesWithoutSlabs.forEach((s) => total.states.add(s));
       }
       viewDialog(
         "Old payroll and HRMS, side by side",
         `<p><strong>${total.compared - total.different}</strong> of ${total.compared} people match on everything.</p>${Object.entries(COMPARE_PARTS)
+          .filter(([k]) => k in total.match)
           .map(([k, label]) => `<div class="kv"><span>${label}</span><strong>${total.match[k]} of ${total.compared}</strong></div>`)
           .join("")}${total.states.size ? `<p class="muted">No professional tax slabs in HRMS for: ${esc([...total.states].join(", "))}.</p>` : ""}${
           total.differences.length
