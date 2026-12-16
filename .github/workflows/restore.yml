@@ -1,6 +1,7 @@
 name: Restore backup into Railway (one time)
 # Loads the encrypted backup of 15 December 2026 into the new Railway database.
-# Needs the secret RESTORE_DATABASE_URL (Railway Postgres, DATABASE_PUBLIC_URL).
+# Needs two secrets: RESTORE_DB_HOST (the Railway TCP proxy, host:port) and
+# RESTORE_DB_PASSWORD (Railway Postgres → Variables → POSTGRES_PASSWORD).
 # Delete this branch once the move is done.
 on:
   push:
@@ -12,14 +13,16 @@ jobs:
   restore:
     runs-on: ubuntu-latest
     env:
-      TARGET: ${{ secrets.RESTORE_DATABASE_URL }}
+      DB_HOST: ${{ secrets.RESTORE_DB_HOST }}
+      PGPASSWORD: ${{ secrets.RESTORE_DB_PASSWORD }}
       BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
       GH_TOKEN: ${{ github.token }}
       BACKUP_RUN: "49569750399"
     steps:
       - name: Check configuration
         run: |
-          [ -n "$TARGET" ] || { echo "Add the repository secret RESTORE_DATABASE_URL, then re-run this job."; exit 1; }
+          [ -n "$DB_HOST" ] && [ -n "$PGPASSWORD" ] || { echo "Add the repository secrets RESTORE_DB_HOST and RESTORE_DB_PASSWORD, then re-run this job."; exit 1; }
+          echo "TARGET=postgresql://postgres@$DB_HOST/railway" >> "$GITHUB_ENV"
           [ -n "$BACKUP_PASSPHRASE" ] || { echo "BACKUP_PASSPHRASE is not set."; exit 1; }
       - name: Install PostgreSQL 18 client
         run: |
