@@ -15,6 +15,7 @@ const COMMON_DOCS = [
 ];
 const TOPICS = ["Documents for your application", "Joining documents", "About your interview", "About your offer", "Background verification"];
 let ccFilter = { status: "open", mine: "" };
+let ccSearch = { q: "" };
 let ccTimer = null;
 let ccStream = null;
 
@@ -36,6 +37,7 @@ async function candidateChatsHtml() {
     }</div>`;
 }
 function candidateChatsWire() {
+  tableSearch(document.querySelector("#content .card"), ccSearch, "Search by candidate, reference, job, topic or message");
   const f = document.querySelector("#cc-filter");
   if (f)
     f.onchange = () => {
