@@ -237,6 +237,37 @@ async function hiringTabHtml(tab) {
 }
 const hiringCache = {};
 
+// A search box above a table: rows that do not hold every word typed are hidden. It works
+// on what is already on screen, so it answers as you type, and `store` keeps the words
+// when the page redraws.
+function tableSearch(card, store, placeholder) {
+  const wrap = card?.querySelector(".table-wrap");
+  if (!wrap) return;
+  const rows = [...wrap.querySelectorAll("tbody tr")];
+  const bar = document.createElement("div");
+  bar.className = "pl-bar";
+  bar.innerHTML = `<input type="search" class="pl-q" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}" autocomplete="off"><span class="muted pl-info" aria-live="polite"></span>`;
+  wrap.before(bar);
+  const input = bar.querySelector("input");
+  const info = bar.querySelector(".pl-info");
+  const text = rows.map((tr) => tr.textContent.toLowerCase());
+  const apply = () => {
+    const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+    store.q = input.value;
+    let shown = 0;
+    rows.forEach((tr, i) => {
+      const hit = words.every((w) => text[i].includes(w));
+      tr.hidden = !hit;
+      if (hit) shown++;
+    });
+    info.textContent = words.length ? (shown ? `${shown} of ${rows.length}` : "No match") : `${rows.length} in all`;
+  };
+  input.value = store.q ?? "";
+  input.oninput = apply;
+  apply();
+}
+let candSearch = { q: "" };
+
 async function hiringWire(tab) {
   const on = (s, fn) =>
     document.querySelector(s)?.addEventListener("click", fn);
@@ -297,6 +328,7 @@ async function hiringWire(tab) {
     on("#job-boards", () => jobBoardsDialog(activeCompany || me.company_id));
     on("#video-meet", videoMeetDialog);
   } else if (tab === "candidates") {
+    tableSearch(document.querySelector("#content .card"), candSearch, "Search by name, phone, email, job, stage or source");
     on("#new-cand", () => candidateDialogNew(null));
     each("[data-cand]", (b) => candidateView(Number(b.dataset.cand)));
     each("[data-edit-cand]", (b) =>
